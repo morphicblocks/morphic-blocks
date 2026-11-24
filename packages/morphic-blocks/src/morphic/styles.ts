@@ -182,6 +182,14 @@ export function ensureDragTextStyles(elementName: string, colors: MorphicHighlig
   );
 }
 
+/**
+ * A typed value that was not taken stays in its input, marked. `:where()`
+ * gives the rule no weight, so any rule of the app wins.
+ */
+export function ensureRejectedValueStyles(): void {
+  addStyle("value-rejected", ":where(.morphic-value-rejected) { outline: 2px solid #d32f2f; outline-offset: 1px; }");
+}
+
 export function ensureTileTouchStyles(): void {
   addStyle(
     "tile-touch",

@@ -68,6 +68,7 @@ export type {
   MorphicRepeatConfig,
   MorphicRepeatRange,
   MorphicTextLoadResult,
+  MorphicRejectedValue,
   MorphicValueLoadResult,
   MorphicValueRejection,
   MorphicRenderContext,

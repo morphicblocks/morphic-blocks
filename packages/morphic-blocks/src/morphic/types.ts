@@ -774,6 +774,13 @@ export interface MorphicMountConfig {
    */
   onWarning?: (message: string) => void;
   /**
+   * Called when a value typed into a view is not taken (see
+   * `MorphicValueRejection`). The program is unchanged and the input stays
+   * open with the class `morphic-value-rejected`; what to tell the person
+   * is the app's to decide.
+   */
+  onValueRejected?: (rejected: MorphicRejectedValue) => void;
+  /**
    * Where an image the definitions name is loaded from: a template's `<img>`,
    * an image element's path, a dropdown picture. Return its address, or
    * `undefined` to keep the path (next to the page), e.g. to show images an
@@ -883,6 +890,11 @@ export interface MorphicPlaceholderEditTarget {
   fieldType: "text" | "number" | "dropdown";
   /** Dropdown options as `[label, value]` pairs (only when `fieldType === "dropdown"`). */
   options?: [string, string][];
+  /**
+   * Set when the field is a whole value in a slot (a number, a name): its
+   * editor takes any value written as text, which then replaces the block.
+   */
+  value?: boolean;
 }
 
 /**
@@ -928,6 +940,19 @@ export type MorphicValueRejection = "no-block" | "unknown-name" | "wrong-slot";
 export type MorphicValueLoadResult =
   | { ok: true; blocks: number }
   | { ok: false; reason: MorphicValueRejection; name?: string; message: string };
+
+/** A typed value that was not taken, as `onValueRejected` gets it. */
+export interface MorphicRejectedValue {
+  /** The view it was typed in. */
+  view: string;
+  /** The text as typed. */
+  text: string;
+  reason: MorphicValueRejection;
+  /** The name nothing declares, for `"unknown-name"`. */
+  name?: string;
+  /** The reason in English, for logs or as a text to start from. */
+  message: string;
+}
 
 /** Where the entries of a repeating slot end in generated text; text views put the slot's buttons there. */
 export interface MorphicRepeatRange {
@@ -1077,7 +1102,10 @@ export interface MorphicCodeEditorOptions {
    * write `newValue` to `edit.fieldName` on the Blockly block identified by
    * `edit.blockId`. Re-codegen + re-render then refresh the codespace.
    */
-  onPlaceholderApply?: (edit: MorphicPlaceholderEditTarget, newValue: string) => void;
+  /** `false` when the value was not taken; the editor then stays open. */
+  onPlaceholderApply?: (edit: MorphicPlaceholderEditTarget, newValue: string) => boolean | void;
+  /** A value typed into an empty slot; `false` when it was not taken. */
+  onValueApply?: (slot: { parentBlockId: string; inputName: string }, text: string) => boolean;
   /**
    * Called when a plus or minus button of a repeating slot is pressed, with
    * the block, the slot's name and +1 or -1. When set, the editor shows the

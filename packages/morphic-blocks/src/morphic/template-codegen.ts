@@ -308,7 +308,8 @@ function renderBlock(
       endChar,
       atomic: !!atomicEdit,
     });
-    recordPlaceholder(state, before, "set", atomicEdit ?? undefined);
+    // In a slot it is the slot's whole value, and is edited as that value.
+    recordPlaceholder(state, before, "set", block.outputConnection?.targetConnection ? asValue(atomicEdit) : (atomicEdit ?? undefined));
     return;
   }
 
@@ -343,7 +344,10 @@ function renderBlock(
       // A text between quote marks keeps them apart from its own: `"say \"hi\""`.
       const quote = isTypedText(field) ? quoteAround(textOf(tokens[tokenIndex - 1]), textOf(tokens[tokenIndex + 1])) : null;
       appendText(state, quote ? escapeQuoted(shown, quote) : shown);
-      const editTarget = withTextLabels(fieldEditTarget(block, field, token.name), block, ctx);
+      // The one field of a block that is a slot's whole value is edited as that value.
+      const wholeValue = !!block.outputConnection?.targetConnection && detectAtomicEdit(block) !== null;
+      const fieldEdit = withTextLabels(fieldEditTarget(block, field, token.name), block, ctx);
+      const editTarget = wholeValue ? asValue(fieldEdit) : fieldEdit;
       if (editTarget) {
         recordPlaceholder(state, fieldStart, "set", editTarget);
         const range = state.placeholders[state.placeholders.length - 1];
@@ -567,7 +571,7 @@ function renderValueSlot(
 
     if (!perFieldRecorded) {
       const editTarget = rawTarget?.isShadow()
-        ? withTextLabels(detectAtomicEdit(rawTarget), rawTarget, ctx) ?? undefined
+        ? asValue(withTextLabels(detectAtomicEdit(rawTarget), rawTarget, ctx))
         : undefined;
       recordPlaceholder(state, slotOffsetStart, "default", editTarget, emptySlotInfo);
     }
@@ -581,7 +585,7 @@ function renderValueSlot(
   // in code-editor.ts; the placeholder mark is visual-only.
   const slotOffsetStart = state.output.length;
   renderBlock(target, ctx, state, needsBrackets(target, ctx, bound));
-  recordPlaceholder(state, slotOffsetStart, "set", withTextLabels(detectAtomicEdit(target), target, ctx) ?? undefined);
+  recordPlaceholder(state, slotOffsetStart, "set", asValue(withTextLabels(detectAtomicEdit(target), target, ctx)));
 }
 
 /**
@@ -663,6 +667,11 @@ function resolveStringQuote(
   return (elementEntry as MorphicElementTypeWithCode).stringQuote;
 }
 
+/** The edit of a block that is a slot's whole value: its editor takes any value as text. */
+function asValue(edit: MorphicPlaceholderEditTarget | null): MorphicPlaceholderEditTarget | undefined {
+  return edit ? { ...edit, value: true } : undefined;
+}
+
 function fieldEditTarget(
   block: Blockly.Block,
   field: Blockly.Field,
@@ -740,25 +749,7 @@ function detectAtomicEdit(block: Blockly.Block): MorphicPlaceholderEditTarget | 
     }
   }
   if (fieldCount !== 1 || !fieldName || !fieldRef) return null;
-  const ctorName = fieldRef.constructor.name;
-  let fieldType: MorphicPlaceholderEditTarget["fieldType"] = "text";
-  let options: [string, string][] | undefined;
-  if (ctorName.includes("Number")) {
-    fieldType = "number";
-  } else if (ctorName.includes("Dropdown")) {
-    fieldType = "dropdown";
-    const getOptions = (fieldRef as { getOptions?: () => unknown }).getOptions;
-    if (typeof getOptions === "function") {
-      const raw = getOptions.call(fieldRef);
-      if (Array.isArray(raw)) {
-        options = raw
-          .filter((entry): entry is [unknown, unknown] => Array.isArray(entry) && entry.length >= 2)
-          // An image choice lists its value in text views.
-        .map(([label, value]) => [typeof label === "string" ? label : String(value), String(value)] as [string, string]);
-      }
-    }
-  }
-  return { blockId: block.id, fieldName, fieldType, options };
+  return fieldEditTarget(block, fieldRef, fieldName);
 }
 
 /**

@@ -214,6 +214,9 @@ function warnWhenMediaMissing(media: string, warn: (message: string) => void): v
   probe.src = `${media}sprites.png`;
 }
 
+/** A number as a number field takes it. */
+const NUMBER_TEXT = /^-?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][-+]?\d+)?$/;
+
 /** Where a mount's warnings go: the host's `onWarning`, or the console. */
 const warnFor = (config: Pick<MorphicMountConfig, "onWarning">): ((message: string) => void) =>
   config.onWarning ?? ((message) => console.warn(message));
@@ -2587,7 +2590,9 @@ export class MorphicBlocks extends EventTarget {
               deleteKeys: options.delete?.keys,
               canDragBlock: (blockId: string) => this.canMoveInCodespace(blockId),
               onPlaceholderApply: (edit: MorphicPlaceholderEditTarget, value: string) =>
-                this.applyPlaceholderEdit(edit, value),
+                this.applyPlaceholderEdit(edit, value, view),
+              onValueApply: (slot: { parentBlockId: string; inputName: string }, text: string) =>
+                this.typeValue(view, slot.parentBlockId, slot.inputName, text),
               onRepeat: (blockId: string, slotName: string, delta: number) => {
                 const block = this.workspace?.getBlockById(blockId);
                 if (block) this.changeRepeat(block, slotName, delta);
@@ -2933,10 +2938,23 @@ export class MorphicBlocks extends EventTarget {
    * Write `newValue` to `edit.fieldName` on the Blockly block identified by
    * `edit.blockId`. The change event listener will trigger codespace re-sync.
    */
-  private applyPlaceholderEdit(edit: MorphicPlaceholderEditTarget, newValue: string): void {
-    if (!this.workspace) return;
+  private applyPlaceholderEdit(edit: MorphicPlaceholderEditTarget, newValue: string, view?: { name: string; element: string }): boolean {
+    if (!this.workspace) return true;
     let block = this.workspace.getBlockById(edit.blockId);
-    if (!block) return;
+    if (!block) return true;
+
+    // A slot's whole value is typed as text. What still fits its field (a
+    // number, one of a name's choices) changes the field; anything else is
+    // read as a value and takes the block's place in the slot.
+    if (edit.value && view && edit.fieldType !== "text") {
+      const typed = newValue.trim();
+      const choice = edit.options?.find(([label]) => label === typed) ?? edit.options?.find(([, value]) => value === typed);
+      const fits = edit.fieldType === "number" ? NUMBER_TEXT.test(typed) : choice !== undefined;
+      const slot = block.outputConnection?.targetConnection;
+      const input = slot?.getParentInput();
+      if (!fits && slot && input) return this.typeValue(view, slot.getSourceBlock().id, input.name, newValue);
+      newValue = choice ? choice[1] : typed;
+    }
 
     // If the user is editing a shadow, materialize it as a real (non-shadow)
     // placeholder block of the same type. Two reasons:
@@ -2970,7 +2988,7 @@ export class MorphicBlocks extends EventTarget {
     }
 
     const field = block.getField(edit.fieldName);
-    if (!field) return;
+    if (!field) return true;
     field.setValue(newValue);
 
     // Force re-render so the workspace SVG reflects the change even if the
@@ -2983,6 +3001,27 @@ export class MorphicBlocks extends EventTarget {
       const parentSvg = parent as Blockly.BlockSvg;
       if (parentSvg.rendered && typeof parentSvg.render === "function") parentSvg.render();
     }
+    return true;
+  }
+
+  /**
+   * Read a value typed in a view into a slot, as the view's element writes
+   * it. A value that is not taken changes nothing and goes to the app's
+   * `onValueRejected`; `false` then.
+   */
+  private typeValue(view: { name: string; element: string }, blockId: string, slot: string, text: string): boolean {
+    // The block may have gone while the input was open: nothing to do then.
+    if (!this.workspace?.getBlockById(blockId)?.getInput(slot)) return true;
+    const result = this.loadValueText(text, { element: view.element, block: blockId, slot });
+    if (result.ok) return true;
+    this.mountConfig?.onValueRejected?.({
+      view: view.name,
+      text,
+      reason: result.reason,
+      ...(result.name !== undefined ? { name: result.name } : {}),
+      message: result.message,
+    });
+    return false;
   }
 
   /**

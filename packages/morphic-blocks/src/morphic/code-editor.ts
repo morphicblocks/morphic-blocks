@@ -1,4 +1,5 @@
 import type * as Blockly from "blockly";
+import { ensureRejectedValueStyles } from "./styles";
 import { buildHighlightExtensions } from "./syntax-highlight";
 import type {
   MorphicCodeEditorOptions,
@@ -35,6 +36,9 @@ export const BLOCK_ID_DRAG_KEY = "morphic/block-id";
  * on the source's own line resolves to a no-op).
  */
 let activeGripDragSourceId: string | undefined;
+
+/** Numbers the lists of choices of value editors, so their ids stay unique on the page. */
+let valueListCount = 0;
 
 /**
  * The lines a selection covers, or `null` when nothing is selected. A
@@ -324,6 +328,7 @@ export class MorphicCodeEditor {
 
   /** DOM root of the active inline placeholder editor (input/select), if open. */
   private placeholderEditorEl?: HTMLElement;
+  private placeholderEditorList?: HTMLElement;
   private placeholderEditorScrollHandler?: () => void;
   private placeholderEditorOutsideHandler?: (e: MouseEvent) => void;
 
@@ -344,6 +349,8 @@ export class MorphicCodeEditor {
       document.removeEventListener("mousedown", this.placeholderEditorOutsideHandler);
       this.placeholderEditorOutsideHandler = undefined;
     }
+    this.placeholderEditorList?.remove();
+    this.placeholderEditorList = undefined;
     if (el.parentNode) el.parentNode.removeChild(el);
   }
 
@@ -353,11 +360,21 @@ export class MorphicCodeEditor {
    * read-only; this overlay is a separate DOM element positioned via
    * `coordsAtPos`. Closed on Enter/blur (apply), Escape (cancel), or doc
    * change / scroll.
+   *
+   * A slot's whole value (a number, a name) and an empty slot are typed as
+   * text: any value the view's language writes, `x + 1` as well as `42`. A
+   * value that is not taken stays in the input, marked with
+   * `morphic-value-rejected`, until it is changed or Escape closes it.
    */
   private openPlaceholderEditor(range: MorphicPlaceholderRange): void {
-    if (!this.editorView || !range.edit) return;
+    if (!this.editorView) return;
+    const edit = range.edit;
+    const emptySlot = edit ? undefined : range.emptySlot;
     const onApply = this.options.onPlaceholderApply;
-    if (!onApply) return;
+    const onValue = this.options.onValueApply;
+    if (edit ? !onApply : !emptySlot || !onValue) return;
+    // A text is edited as the text it holds, not as a value.
+    const typed = !edit || (edit.value === true && edit.fieldType !== "text");
 
     this.closePlaceholderEditor();
 
@@ -368,12 +385,28 @@ export class MorphicCodeEditor {
     const scrollerRect = view.scrollDOM.getBoundingClientRect();
 
     const currentText = view.state.doc.sliceString(range.start, range.end);
-    const edit = range.edit;
 
     let inputEl: HTMLInputElement | HTMLSelectElement;
-    if (edit.fieldType === "dropdown") {
+    if (typed) {
+      const input = document.createElement("input");
+      input.type = "text";
+      input.spellcheck = false;
+      input.autocapitalize = "off";
+      // An empty slot shows what it is waiting for; a value is there to be changed.
+      if (edit) input.value = currentText;
+      else input.placeholder = currentText;
+      if (edit?.options?.length) {
+        // The choices the value has (the declared names) stay one pick away.
+        const list = document.createElement("datalist");
+        list.id = `morphic-value-choices-${++valueListCount}`;
+        for (const [label] of edit.options) list.appendChild(document.createElement("option")).value = label;
+        input.setAttribute("list", list.id);
+        this.placeholderEditorList = list;
+      }
+      inputEl = input;
+    } else if (edit!.fieldType === "dropdown") {
       const select = document.createElement("select");
-      for (const [label, value] of edit.options ?? []) {
+      for (const [label, value] of edit!.options ?? []) {
         const opt = document.createElement("option");
         opt.value = value;
         opt.textContent = label;
@@ -382,10 +415,10 @@ export class MorphicCodeEditor {
       inputEl = select;
     } else {
       const input = document.createElement("input");
-      input.type = edit.fieldType === "number" ? "number" : "text";
+      input.type = edit!.fieldType === "number" ? "number" : "text";
       // A text is edited as the field holds it: between quote marks the view shows it with backslashes.
-      const held = this.workspace.getBlockById(edit.blockId)?.getField(edit.fieldName)?.getValue();
-      input.value = edit.fieldType === "text" && typeof held === "string" ? held : currentText;
+      const held = this.workspace.getBlockById(edit!.blockId)?.getField(edit!.fieldName)?.getValue();
+      input.value = edit!.fieldType === "text" && typeof held === "string" ? held : currentText;
       inputEl = input;
     }
 
@@ -421,14 +454,57 @@ export class MorphicCodeEditor {
       zIndex: "20",
     });
 
+    // A text input is as wide as what it holds (the browser's default is about 20 characters), and
+    // grows while typing; a list of choices adds room for the browser's arrow.
+    if (inputEl instanceof HTMLInputElement) {
+      const input = inputEl;
+      const arrow = input.hasAttribute("list") ? 20 : 0;
+      const fit = (): void => {
+        const chars = Math.max(input.value.length, input.placeholder.length, 1) + 1;
+        input.style.width = `calc(${chars}ch + ${6 + arrow}px)`;
+      };
+      fit();
+      input.addEventListener("input", fit);
+    }
+
     view.scrollDOM.appendChild(inputEl);
+    if (this.placeholderEditorList) view.scrollDOM.appendChild(this.placeholderEditorList);
     this.placeholderEditorEl = inputEl;
 
+    // A value that was refused is said once; the text stays as it is.
+    let refused: string | undefined;
+    let applying = false;
     const apply = (): void => {
       const newValue = inputEl.value;
+      if (!typed) {
+        this.closePlaceholderEditor();
+        onApply!(edit!, newValue);
+        return;
+      }
+      // Taking the value redraws the text, which closes this editor and asks again.
+      if (applying || newValue === refused) return;
+      // Nothing typed, or nothing changed: there is nothing to read.
+      if (newValue.trim() === "" || (edit && newValue === currentText)) {
+        this.closePlaceholderEditor();
+        return;
+      }
+      applying = true;
+      const taken = edit ? onApply!(edit, newValue) : onValue!(emptySlot!, newValue);
+      applying = false;
+      if (taken === false) {
+        refused = newValue;
+        ensureRejectedValueStyles();
+        inputEl.classList.add("morphic-value-rejected");
+        inputEl.setAttribute("aria-invalid", "true");
+        return;
+      }
       this.closePlaceholderEditor();
-      onApply(edit, newValue);
     };
+    inputEl.addEventListener("input", () => {
+      refused = undefined;
+      inputEl.classList.remove("morphic-value-rejected");
+      inputEl.removeAttribute("aria-invalid");
+    });
     const cancel = (): void => {
       this.closePlaceholderEditor();
     };
@@ -445,7 +521,7 @@ export class MorphicCodeEditor {
     // editor (close+open) and kills a just-opened native <select> popup.
     inputEl.addEventListener("mousedown", (e) => e.stopPropagation());
     inputEl.addEventListener("click", (e) => e.stopPropagation());
-    if (edit.fieldType === "dropdown") {
+    if (inputEl instanceof HTMLSelectElement) {
       // A <select> commits on `change`, NOT on blur: opening its native popup
       // fires a blur on the select on some platforms, which would apply-and-
       // close the editor the instant it opened. Dismissal without a change is
@@ -454,8 +530,8 @@ export class MorphicCodeEditor {
       // The codespace renders the dropdown's display label (e.g. "=="), but
       // <option> values carry the stored key (e.g. "EQ"). Pre-select using
       // the field's actual stored value so the current option is highlighted.
-      const block = this.workspace.getBlockById(edit.blockId);
-      const field = block?.getField(edit.fieldName);
+      const block = this.workspace.getBlockById(edit!.blockId);
+      const field = block?.getField(edit!.fieldName);
       const currentValue = field?.getValue();
       if (currentValue != null) {
         (inputEl as HTMLSelectElement).value = String(currentValue);
@@ -826,7 +902,7 @@ export class MorphicCodeEditor {
         const range = this.findPlaceholderAtPos(pos);
         if (range) {
           this.onEmptyClick?.();
-          if (range.edit && this.options.onPlaceholderApply) {
+          if (range.edit ? this.options.onPlaceholderApply : range.emptySlot && this.options.onValueApply) {
             // Defer to the next frame so CodeMirror's own focus/cursor
             // handling doesn't immediately steal focus from the input.
             requestAnimationFrame(() => this.openPlaceholderEditor(range));
