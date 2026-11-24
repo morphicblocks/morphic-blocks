@@ -36,6 +36,7 @@ import { enforceStrictSlots } from "./strict-slots";
 import { parseTextToBlocks } from "./text-to-blocks";
 import { MorphicStyleManager, type MorphicModeStyle } from "./styles";
 import { toModeClassToken } from "./template";
+import { addBlockAt, workspacePoint } from "./tile-drop";
 import { DRAG_DATA_KEY, MorphicToolboxCanvas, type TileDropTarget } from "./toolbox-canvas";
 import { buildToolboxDefinition } from "./toolbox";
 import { resolveBlockSets } from "./block-sets";
@@ -2748,18 +2749,8 @@ export class MorphicBlocks extends EventTarget {
     const add = (blockType: string, clientX: number, clientY: number): void => {
       const main = this.workspace;
       if (!main) return;
-      const rect = view.getInjectionDiv().getBoundingClientRect();
-      const block = main.newBlock(resolveBlocklyType(blockType, this.definitions)) as Blockly.BlockSvg;
-      // Placed before it is drawn: drawn first at 0,0, Blockly would push
-      // blocks there out of its way.
-      block.moveTo(
-        new Blockly.utils.Coordinate(
-          (clientX - rect.left - view.scrollX) / view.scale,
-          (clientY - rect.top - view.scrollY) / view.scale,
-        ),
-      );
-      block.initSvg();
-      block.render();
+      // The view is a copy of the program: the same place there.
+      addBlockAt(main, resolveBlocklyType(blockType, this.definitions), workspacePoint(view, clientX, clientY));
     };
     const onDragOver = (e: DragEvent) => {
       if (e.dataTransfer?.types.includes(DRAG_DATA_KEY)) e.preventDefault();

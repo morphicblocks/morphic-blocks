@@ -1,6 +1,7 @@
 import * as Blockly from "blockly";
 import { getLifecycleBehavior } from "./behavior-runtime";
 import { resolveBlocklyType } from "./block-namespace";
+import { addBlockAt, workspacePoint } from "./tile-drop";
 import { applyBlockView } from "./block-view";
 import { generateTextFromWorkspace } from "./template-codegen";
 import { ensureTileHighlightStyles, ensureTileTouchStyles, ensureToolboxScrollStyles } from "./styles";
@@ -836,19 +837,7 @@ export class MorphicToolboxCanvas {
     clientX: number,
     clientY: number,
   ): void {
-    const ws = this.workspace;
-    const rect = ws.getInjectionDiv().getBoundingClientRect();
-    const x = (clientX - rect.left - ws.scrollX) / ws.scale;
-    const y = (clientY - rect.top - ws.scrollY) / ws.scale;
-
-    const block = ws.newBlock(
-      resolveBlocklyType(blockType, this.definitions),
-    ) as Blockly.BlockSvg;
-    // Placed before it is drawn: drawn first at 0,0, Blockly would bump
-    // blocks there out of its way.
-    block.moveTo(new Blockly.utils.Coordinate(x, y));
-    block.initSvg();
-    block.render();
+    addBlockAt(this.workspace, resolveBlocklyType(blockType, this.definitions), workspacePoint(this.workspace, clientX, clientY));
   }
 
   private resolveBlockIds(): string[] {
