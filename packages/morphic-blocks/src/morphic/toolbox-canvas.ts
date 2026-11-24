@@ -27,14 +27,13 @@ import type {
   MorphicToolboxCategory,
 } from "./types";
 
-export const DRAG_DATA_KEY = "morphic/block-type";
-
 /** Numbers the category tile groups, so their ids stay unique on the page. */
 let categoryCount = 0;
 
 /**
- * Where a tile dragged by touch or pen can land. HTML drag and drop, which
- * mouse drags use, does not start from a finger in most browsers.
+ * Where a dragged tile can land. The toolbox drags its tiles itself, with
+ * the mouse, a finger or a pen alike: the browser's own drag and drop does
+ * not start from a finger, and shows one picture of the tile all the way.
  */
 export interface TileDropTarget {
   element: HTMLElement;
@@ -47,6 +46,8 @@ export interface TileDropTarget {
 
 /** Sideways movement in pixels before a press on a tile becomes a drag. */
 const TOUCH_DRAG_DISTANCE = 8;
+/** Movement in pixels, any way, before a press with the mouse becomes a drag. */
+const MOUSE_DRAG_DISTANCE = 4;
 /** A press held this long, in milliseconds, starts a drag in any direction. */
 const LONG_PRESS_MS = 350;
 
@@ -89,8 +90,6 @@ export class MorphicToolboxCanvas {
   /** The preview workspace's own theme and font, before any tile font. */
   private previewBase?: { theme: Blockly.Theme; font: MorphicBlockFont };
 
-  private readonly onDragOver: (e: DragEvent) => void;
-  private readonly onDrop: (e: DragEvent) => void;
   /** Targets besides the workspace, such as codespaces, for touch drags. */
   private readonly dropTargets: () => TileDropTarget[];
   /** Names of the collapsed categories; kept across redraws. */
@@ -146,22 +145,6 @@ export class MorphicToolboxCanvas {
     for (const name of names) this.collapsedCategories.add(name);
     this.onChoose = params.onChoose;
 
-    this.onDragOver = (e: DragEvent) => {
-      if (e.dataTransfer?.types.includes(DRAG_DATA_KEY)) {
-        e.preventDefault();
-      }
-    };
-
-    this.onDrop = (e: DragEvent) => {
-      const blockType = e.dataTransfer?.getData(DRAG_DATA_KEY);
-      if (!blockType) return;
-      e.preventDefault();
-      this.createBlockAtPosition(blockType, e.clientX, e.clientY);
-    };
-
-    this.workspaceContainer.addEventListener("dragover", this.onDragOver);
-    this.workspaceContainer.addEventListener("drop", this.onDrop);
-
     this.container.classList.add("morphic-toolbox");
     if (this.options.scrollbar !== true) {
       ensureToolboxScrollStyles();
@@ -189,8 +172,6 @@ export class MorphicToolboxCanvas {
   }
 
   dispose(): void {
-    this.workspaceContainer.removeEventListener("dragover", this.onDragOver);
-    this.workspaceContainer.removeEventListener("drop", this.onDrop);
     this.container.removeEventListener("scroll", this.onScroll);
     this.resizeObserver?.disconnect();
     this.container.classList.remove(
@@ -400,7 +381,6 @@ export class MorphicToolboxCanvas {
     const color = this.blockColors.get(definition.identifier);
 
     const tile = document.createElement("div");
-    tile.setAttribute("draggable", "true");
     tile.setAttribute("data-block-type", definition.identifier);
     tile.className = `morphic-block morphic-mode-${modeToken} morphic-block-${idToken}`;
     if (color) {
@@ -467,22 +447,10 @@ export class MorphicToolboxCanvas {
       tile.appendChild(el);
     }
 
-    // A press on a control inside a custom element is for the control, not a drag.
-    let pressedControl = false;
-    tile.addEventListener("pointerdown", (e: PointerEvent) => {
-      pressedControl = isCustomControl(e.target);
-    }, true);
-    tile.addEventListener("dragstart", (e: DragEvent) => {
-      if (pressedControl) {
-        e.preventDefault();
-        return;
-      }
-      e.dataTransfer?.setData(DRAG_DATA_KEY, definition.identifier);
-    });
-    if (this.options.touch !== false) {
-      ensureTileTouchStyles();
-      this.attachTouchDrag(tile, definition.identifier);
-    }
+    // The browser's own drag of a picture or of text in the tile would end this one.
+    tile.addEventListener("dragstart", (e: DragEvent) => e.preventDefault());
+    if (this.options.touch !== false) ensureTileTouchStyles();
+    this.attachDrag(tile, definition.identifier);
     if (this.options.keyboard !== false) {
       tile.tabIndex = 0;
       tile.setAttribute("role", "button");
@@ -547,20 +515,21 @@ export class MorphicToolboxCanvas {
   }
 
   /**
-   * Drag a tile with a finger or pen: a copy of the tile follows the pointer
-   * and the block is made where it is let go.
+   * Drag a tile: a copy of the tile follows the pointer and the block is made
+   * where it is let go. The mouse drags once it moves; a finger or pen once it
+   * moves sideways or is held, since up and down scrolls the toolbox.
    */
-  private attachTouchDrag(tile: HTMLElement, blockType: string): void {
+  private attachDrag(tile: HTMLElement, blockType: string): void {
     tile.addEventListener("pointerdown", (down: PointerEvent) => {
-      if (down.pointerType === "mouse" || !down.isPrimary) return;
+      const mouse = down.pointerType === "mouse";
+      if (!down.isPrimary || (mouse ? down.button !== 0 : this.options.touch === false)) return;
+      // A press on a control inside a custom element is for the control, not a drag.
       if (isCustomControl(down.target)) return;
 
       const rect = tile.getBoundingClientRect();
       let ghost: HTMLElement | undefined;
       let target: TileDropTarget | undefined;
       let last = { x: down.clientX, y: down.clientY };
-      // The browser's own drag of the tile would compete with this one.
-      tile.draggable = false;
 
       // Where the copy's own coordinates start and how they scale: a toolbox
       // inside a zoomed or transformed element moves them.
@@ -596,7 +565,7 @@ export class MorphicToolboxCanvas {
         });
         follow();
       };
-      const longPress = window.setTimeout(start, LONG_PRESS_MS);
+      const longPress = mouse ? 0 : window.setTimeout(start, LONG_PRESS_MS);
 
       // At most once per frame: finding the target makes the browser lay out.
       const follow = () => {
@@ -617,8 +586,8 @@ export class MorphicToolboxCanvas {
         last = { x: e.clientX, y: e.clientY };
         const dx = Math.abs(e.clientX - down.clientX);
         const dy = Math.abs(e.clientY - down.clientY);
-        // Up and down belongs to the browser, which scrolls the toolbox.
-        if (!ghost && (dx < TOUCH_DRAG_DISTANCE || dy > dx)) return;
+        // Up and down with a finger belongs to the browser, which scrolls the toolbox.
+        if (!ghost && (mouse ? Math.max(dx, dy) < MOUSE_DRAG_DISTANCE : dx < TOUCH_DRAG_DISTANCE || dy > dx)) return;
         window.clearTimeout(longPress);
         start();
         follow();
@@ -627,22 +596,36 @@ export class MorphicToolboxCanvas {
       const onTouchMove = (e: TouchEvent) => {
         if (ghost) e.preventDefault();
       };
-      const onContextMenu = (e: Event) => e.preventDefault();
+      const prevent = (e: Event) => e.preventDefault();
+      const onKey = (e: KeyboardEvent) => {
+        if (e.key === "Escape") finish(false);
+      };
 
-      const end = (e: PointerEvent) => {
-        if (e.pointerId !== down.pointerId) return;
+      const finish = (drop: boolean, x = last.x, y = last.y) => {
         window.clearTimeout(longPress);
         tile.removeEventListener("pointermove", onMove);
         tile.removeEventListener("pointerup", end);
         tile.removeEventListener("pointercancel", end);
         tile.removeEventListener("touchmove", onTouchMove);
-        tile.removeEventListener("contextmenu", onContextMenu);
-        tile.draggable = true;
+        tile.removeEventListener("contextmenu", prevent);
+        document.removeEventListener("selectstart", prevent);
+        window.removeEventListener("keydown", onKey, true);
+        tile.releasePointerCapture?.(down.pointerId);
         cancelAnimationFrame(frame);
         target?.leave?.();
         if (!ghost) return;
         ghost.remove();
-        if (e.type === "pointerup") this.dropTargetAt(e.clientX, e.clientY)?.drop(blockType, e.clientX, e.clientY);
+        ghost = undefined;
+        // The click that ends a drag with the mouse is no press on the tile.
+        if (mouse) {
+          const swallow = (e: Event) => e.stopPropagation();
+          tile.addEventListener("click", swallow, { capture: true, once: true });
+          window.setTimeout(() => tile.removeEventListener("click", swallow, true), 0);
+        }
+        if (drop) this.dropTargetAt(x, y)?.drop(blockType, x, y);
+      };
+      const end = (e: PointerEvent) => {
+        if (e.pointerId === down.pointerId) finish(e.type === "pointerup", e.clientX, e.clientY);
       };
 
       tile.setPointerCapture?.(down.pointerId);
@@ -650,7 +633,10 @@ export class MorphicToolboxCanvas {
       tile.addEventListener("pointerup", end);
       tile.addEventListener("pointercancel", end);
       tile.addEventListener("touchmove", onTouchMove, { passive: false });
-      tile.addEventListener("contextmenu", onContextMenu);
+      tile.addEventListener("contextmenu", prevent);
+      // Moving the mouse with the button down would select the page's text.
+      document.addEventListener("selectstart", prevent);
+      window.addEventListener("keydown", onKey, true);
     });
   }
 

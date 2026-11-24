@@ -37,7 +37,7 @@ import { parseTextToBlocks } from "./text-to-blocks";
 import { MorphicStyleManager, type MorphicModeStyle } from "./styles";
 import { toModeClassToken } from "./template";
 import { addBlockAt, workspacePoint } from "./tile-drop";
-import { DRAG_DATA_KEY, MorphicToolboxCanvas, type TileDropTarget } from "./toolbox-canvas";
+import { MorphicToolboxCanvas, type TileDropTarget } from "./toolbox-canvas";
 import { buildToolboxDefinition } from "./toolbox";
 import { resolveBlockSets } from "./block-sets";
 import { withAssetUrls } from "./asset-urls";
@@ -1389,7 +1389,7 @@ export class MorphicBlocks extends EventTarget {
     const isCodespaceDrag = (e: DragEvent): boolean => {
       const types = e.dataTransfer?.types;
       if (!types) return false;
-      return types.includes(DRAG_DATA_KEY) || types.includes(BLOCK_ID_DRAG_KEY);
+      return types.includes(BLOCK_ID_DRAG_KEY);
     };
 
     const hideDrop = () => {
@@ -1427,7 +1427,7 @@ export class MorphicBlocks extends EventTarget {
     const onDrop = (e: DragEvent) => {
       if (!isCodespaceDrag(e)) return;
       e.preventDefault();
-      dropAt(e.clientX, e.clientY, e.dataTransfer?.getData(DRAG_DATA_KEY), e.dataTransfer?.getData(BLOCK_ID_DRAG_KEY));
+      dropAt(e.clientX, e.clientY, undefined, e.dataTransfer?.getData(BLOCK_ID_DRAG_KEY));
     };
 
     /** Drop a new block from a tile, or move the block with `sourceId`. */
@@ -1642,7 +1642,7 @@ export class MorphicBlocks extends EventTarget {
       editor.setEditableHoverHighlight(null);
     };
 
-    // Touch and pen drags from the toolbox, which HTML drag and drop misses.
+    // Tiles dragged from the toolbox.
     const tileTarget: TileDropTarget = {
       element: container,
       over: showDropAt,
@@ -2752,23 +2752,10 @@ export class MorphicBlocks extends EventTarget {
       // The view is a copy of the program: the same place there.
       addBlockAt(main, resolveBlocklyType(blockType, this.definitions), workspacePoint(view, clientX, clientY));
     };
-    const onDragOver = (e: DragEvent) => {
-      if (e.dataTransfer?.types.includes(DRAG_DATA_KEY)) e.preventDefault();
-    };
-    const onDrop = (e: DragEvent) => {
-      const blockType = e.dataTransfer?.getData(DRAG_DATA_KEY);
-      if (!blockType) return;
-      e.preventDefault();
-      add(blockType, e.clientX, e.clientY);
-    };
     const target: TileDropTarget = { element: container, drop: add };
     this.tileDropTargets.add(target);
-    container.addEventListener("dragover", onDragOver);
-    container.addEventListener("drop", onDrop);
     return () => {
       this.tileDropTargets.delete(target);
-      container.removeEventListener("dragover", onDragOver);
-      container.removeEventListener("drop", onDrop);
     };
   }
 

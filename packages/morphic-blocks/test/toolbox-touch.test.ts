@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { MorphicBlocks } from "../src";
 import type { MorphicBlocksFormat, MorphicToolboxConfig } from "../src/morphic/types";
 
-/** A tile dragged with a finger or pen lands where HTML drag and drop cannot reach. */
+/** The toolbox drags its tiles itself: with the mouse, a finger or a pen alike. */
 
 const format: MorphicBlocksFormat = {
   elementTypes: { code: "code" },
@@ -46,7 +46,7 @@ async function setUp(toolbox: MorphicToolboxConfig = {}, codespace = false) {
   return { engine, tile, workspaceContainer, codespaceContainer, blocks };
 }
 
-describe("dragging tiles with touch and pen", () => {
+describe("dragging tiles", () => {
   test("a tile dropped on the workspace adds its block", async () => {
     const { tile, workspaceContainer, blocks } = await setUp();
 
@@ -109,19 +109,78 @@ describe("dragging tiles with touch and pen", () => {
     expect(blocks()).toBe(0);
   });
 
-  test("the mouse keeps HTML drag and drop", async () => {
+  test("the mouse drags like a finger", async () => {
     const { tile, workspaceContainer, blocks } = await setUp();
 
     drag(tile, workspaceContainer, "mouse");
 
+    expect(blocks()).toBe(1);
+  });
+
+  test("the mouse drags up and down too, where a finger scrolls", async () => {
+    const { tile, workspaceContainer, blocks } = await setUp();
+    document.elementFromPoint = () => workspaceContainer;
+
+    tile.dispatchEvent(pointer("pointerdown", 0, 0, "mouse"));
+    tile.dispatchEvent(pointer("pointermove", 0, 60, "mouse"));
+    tile.dispatchEvent(pointer("pointerup", 0, 60, "mouse"));
+
+    expect(blocks()).toBe(1);
+  });
+
+  test("a click with the mouse adds nothing", async () => {
+    const { tile, workspaceContainer, blocks } = await setUp();
+    document.elementFromPoint = () => workspaceContainer;
+
+    tile.dispatchEvent(pointer("pointerdown", 0, 0, "mouse"));
+    tile.dispatchEvent(pointer("pointermove", 1, 1, "mouse"));
+    tile.dispatchEvent(pointer("pointerup", 1, 1, "mouse"));
+
     expect(blocks()).toBe(0);
   });
 
-  test("touch dragging can be turned off", async () => {
+  test("only the main mouse button drags", async () => {
+    const { tile, workspaceContainer, blocks } = await setUp();
+    document.elementFromPoint = () => workspaceContainer;
+    const down = pointer("pointerdown", 0, 0, "mouse");
+    Object.defineProperty(down, "button", { value: 2 });
+
+    tile.dispatchEvent(down);
+    tile.dispatchEvent(pointer("pointermove", 50, 0, "mouse"));
+    tile.dispatchEvent(pointer("pointerup", 100, 0, "mouse"));
+
+    expect(blocks()).toBe(0);
+  });
+
+  test("Escape ends a drag and adds nothing", async () => {
+    const { tile, workspaceContainer, blocks } = await setUp();
+    document.elementFromPoint = () => workspaceContainer;
+
+    tile.dispatchEvent(pointer("pointerdown", 0, 0, "mouse"));
+    tile.dispatchEvent(pointer("pointermove", 50, 0, "mouse"));
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    tile.dispatchEvent(pointer("pointerup", 100, 0, "mouse"));
+
+    expect(document.querySelector(".morphic-drag-ghost")).toBeNull();
+    expect(blocks()).toBe(0);
+  });
+
+  test("the browser's own drag of a tile does not start", async () => {
+    const { tile } = await setUp();
+    const native = new Event("dragstart", { bubbles: true, cancelable: true });
+
+    tile.dispatchEvent(native);
+
+    expect(native.defaultPrevented).toBe(true);
+  });
+
+  test("touch dragging can be turned off, the mouse still drags", async () => {
     const { tile, workspaceContainer, blocks } = await setUp({ touch: false });
 
     drag(tile, workspaceContainer);
-
     expect(blocks()).toBe(0);
+
+    drag(tile, workspaceContainer, "mouse");
+    expect(blocks()).toBe(1);
   });
 });

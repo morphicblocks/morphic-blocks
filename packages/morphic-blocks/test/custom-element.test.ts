@@ -69,12 +69,14 @@ describe("a custom element", () => {
   test("a press on its button does not drag the tile", async () => {
     const { tile, info } = await toolbox({ info: infoButton });
     const button = info().querySelector("button")!;
-    button.dispatchEvent(new Event("pointerdown", { bubbles: true }));
-    const drag = new Event("dragstart", { bubbles: true, cancelable: true });
+    const pointer = (type: string, x: number) =>
+      Object.assign(new MouseEvent(type, { bubbles: true, clientX: x }), { pointerId: 1, pointerType: "mouse", isPrimary: true });
 
-    tile().dispatchEvent(drag);
+    button.dispatchEvent(pointer("pointerdown", 0));
+    tile().dispatchEvent(pointer("pointermove", 50));
 
-    expect(drag.defaultPrevented).toBe(true);
+    expect(document.querySelector(".morphic-drag-ghost")).toBeNull();
+    tile().dispatchEvent(pointer("pointerup", 50));
   });
 
   test("leaves the tile's name to its own controls", async () => {
