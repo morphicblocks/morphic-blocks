@@ -160,6 +160,28 @@ export function ensureTileHighlightStyles(
  * select text or open the phone's menu. Apps with a sideways toolbox set
  * `touch-action: pan-x` on their tiles.
  */
+/**
+ * How the text of a dragged tile looks over a codespace: as code, in the
+ * font the codespace hands over, coloured like the element. `:where()` gives
+ * the rules no weight, so any rule of the app wins.
+ */
+export function ensureDragTextStyles(elementName: string, colors: MorphicHighlightDefinition["colors"] = {}): void {
+  addStyle(
+    "drag-text",
+    ":where(.morphic-drag-text) { white-space: pre; font: var(--morphic-drag-text-font, 1em ui-monospace, monospace); }",
+  );
+  const scope = `.morphic-drag-text-${toModeClassToken(elementName)}`;
+  addStyle(
+    `drag-text:${elementName}`,
+    [
+      `:where(${scope} .morphic-tok-keyword) { color: ${colors.keyword ?? "#cc7832"}; }`,
+      `:where(${scope} .morphic-tok-string) { color: ${colors.string ?? "#6a8759"}; }`,
+      `:where(${scope} .morphic-tok-number) { color: ${colors.number ?? "#6897bb"}; }`,
+      `:where(${scope} .morphic-tok-comment) { color: ${colors.comment ?? "#808080"}; font-style: italic; }`,
+    ].join("\n"),
+  );
+}
+
 export function ensureTileTouchStyles(): void {
   addStyle(
     "tile-touch",

@@ -1385,6 +1385,7 @@ export class MorphicBlocks extends EventTarget {
     editor: MorphicCodeEditor,
     container: HTMLElement,
     workspace: Blockly.WorkspaceSvg,
+    element: () => string,
   ): () => void {
     const isCodespaceDrag = (e: DragEvent): boolean => {
       const types = e.dataTransfer?.types;
@@ -1645,6 +1646,11 @@ export class MorphicBlocks extends EventTarget {
     // Tiles dragged from the toolbox.
     const tileTarget: TileDropTarget = {
       element: container,
+      // The tile shows as the view writes its block, in the view's font.
+      preview: () => ({
+        element: element(),
+        font: getComputedStyle(container.querySelector(".cm-content") ?? container).font || undefined,
+      }),
       over: showDropAt,
       leave: hideDrop,
       drop: (blockType, x, y) => dropAt(x, y, blockType),
@@ -2515,7 +2521,7 @@ export class MorphicBlocks extends EventTarget {
       ready: editor.mount().then(() => {
         if (!this.views.has(view)) return;
         if (editing && this.workspace) {
-          view.teardown = this.attachCodespaceDropTarget(editor, view.container, this.workspace);
+          view.teardown = this.attachCodespaceDropTarget(editor, view.container, this.workspace, () => view.element);
         }
         this.linkAddedView();
       }),

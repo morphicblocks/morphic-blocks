@@ -198,3 +198,61 @@ describe("a read only workspace", () => {
     expect(shown()).toHaveLength(0);
   });
 });
+
+describe("a tile dragged over a codespace", () => {
+  const written: MorphicBlocksFormat = {
+    elementTypes: { shapes: "code", script: "code" },
+    modes: [{ name: "only", elements: ["shapes"] }],
+    presets: [{ name: "both", toolbox: "only", views: { workspace: "shapes", codespace: "script" } }],
+    code: { script: { highlighting: { keywords: ["say"] } } },
+    blocks: [{ identifier: "say", elements: { shapes: "say", script: "say();" }, shape: "statement" }],
+  };
+
+  async function setUpCodespace() {
+    const engine = new MorphicBlocks(written, {});
+    engines.push(engine);
+    const toolboxContainer = div();
+    const codespaceContainer = div();
+    await engine.mount({ workspaceContainer: div(), toolboxContainer, codespaceContainer });
+    const tile = toolboxContainer.querySelector('[data-block-type="say"]')!;
+    const dragTo = async (x: number, y: number, under: Element) => {
+      document.elementFromPoint = () => under;
+      if (!document.querySelector(".morphic-drag-ghost")) tile.dispatchEvent(pointer("pointerdown", x - 100, y));
+      tile.dispatchEvent(pointer("pointermove", x, y));
+      await frame();
+    };
+    const text = () => document.querySelector<HTMLElement>(".morphic-drag-text");
+    const ghost = () => document.querySelector<HTMLElement>(".morphic-drag-ghost");
+    return { tile, toolboxContainer, codespaceContainer, dragTo, text, ghost };
+  }
+
+  test("shows as the text the codespace writes for the block, in place of the tile's copy", async () => {
+    const { codespaceContainer, dragTo, text, ghost } = await setUpCodespace();
+
+    await dragTo(300, 40, codespaceContainer);
+
+    expect(text()?.textContent).toBe("say();");
+    expect(text()!.classList.contains("morphic-drag-text-script")).toBe(true);
+    expect(text()!.querySelector(".morphic-tok-keyword")?.textContent).toBe("say");
+    expect(ghost()!.style.visibility).toBe("hidden");
+  });
+
+  test("becomes the tile again where it leaves the codespace", async () => {
+    const { toolboxContainer, codespaceContainer, dragTo, text, ghost } = await setUpCodespace();
+
+    await dragTo(300, 40, codespaceContainer);
+    await dragTo(5, 5, toolboxContainer);
+
+    expect(text()).toBeNull();
+    expect(ghost()!.style.visibility).toBe("");
+  });
+
+  test("is gone once the tile is let go", async () => {
+    const { tile, codespaceContainer, dragTo, text } = await setUpCodespace();
+
+    await dragTo(300, 40, codespaceContainer);
+    tile.dispatchEvent(pointer("pointerup", 300, 40));
+
+    expect(text()).toBeNull();
+  });
+});

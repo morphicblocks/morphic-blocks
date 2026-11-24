@@ -1,10 +1,10 @@
 import * as Blockly from "blockly";
 import { getLifecycleBehavior } from "./behavior-runtime";
 import { resolveBlocklyType } from "./block-namespace";
-import { workspaceDropTarget, type TileDropTarget } from "./tile-drop";
+import { workspaceDropTarget, type TileDropTarget, type TileTextPreview } from "./tile-drop";
 import { applyBlockView } from "./block-view";
 import { generateTextFromWorkspace } from "./template-codegen";
-import { ensureTileHighlightStyles, ensureTileTouchStyles, ensureToolboxScrollStyles } from "./styles";
+import { ensureDragTextStyles, ensureTileHighlightStyles, ensureTileTouchStyles, ensureToolboxScrollStyles } from "./styles";
 import { tokenMatcher } from "./syntax-highlight";
 import { applyFont, measuredFont, readCssFont, type MorphicBlockFont } from "./block-font";
 import { resolveElementType, resolveImageSize } from "./element-types";
@@ -34,6 +34,8 @@ let categoryCount = 0;
 const TOUCH_DRAG_DISTANCE = 8;
 /** Movement in pixels, any way, before a press with the mouse becomes a drag. */
 const MOUSE_DRAG_DISTANCE = 4;
+/** How far from the pointer, in pixels, a tile's text is shown over a codespace. */
+const DRAG_TEXT_OFFSET = 12;
 /** A press held this long, in milliseconds, starts a drag in any direction. */
 const LONG_PRESS_MS = 350;
 
@@ -519,6 +521,8 @@ export class MorphicToolboxCanvas {
       const rect = tile.getBoundingClientRect();
       let ghost: HTMLElement | undefined;
       let target: TileDropTarget | undefined;
+      // The block as text, shown over a codespace in place of the tile's copy.
+      let written: { element: string; holder: HTMLElement } | undefined;
       let last = { x: down.clientX, y: down.clientY };
 
       // Where the copy's own coordinates start and how they scale: a toolbox
@@ -557,6 +561,23 @@ export class MorphicToolboxCanvas {
       };
       const longPress = mouse ? 0 : window.setTimeout(start, LONG_PRESS_MS);
 
+      /** Show the block as a code element writes it, beside the pointer; nothing takes it away. */
+      const write = (look: TileTextPreview | undefined) => {
+        if (written && written.element !== look?.element) {
+          written.holder.remove();
+          written = undefined;
+        }
+        if (!look) return;
+        if (!written) {
+          const holder = this.createDragText(blockType, look.element);
+          if (!holder) return;
+          this.container.appendChild(holder);
+          written = { element: look.element, holder };
+        }
+        if (look.font) written.holder.style.setProperty("--morphic-drag-text-font", look.font);
+        written.holder.style.transform = `translate(${(last.x - origin.x) / scale + DRAG_TEXT_OFFSET}px, ${(last.y - origin.y) / scale + DRAG_TEXT_OFFSET}px)`;
+      };
+
       // At most once per frame: finding the target makes the browser lay out.
       const follow = () => {
         if (!ghost || frame) return;
@@ -567,8 +588,11 @@ export class MorphicToolboxCanvas {
           const next = this.dropTargetAt(last.x, last.y);
           if (next !== target) target?.leave?.();
           target = next;
-          // Over a workspace the block itself is shown, in place of the tile's copy.
-          ghost.style.visibility = target?.preview?.() === "block" ? "hidden" : "";
+          // The tile turns into what the view under it shows: over a workspace
+          // the view draws the block itself, over a codespace the block is written.
+          const look = target?.preview?.();
+          write(typeof look === "object" ? look : undefined);
+          ghost.style.visibility = look === "block" || written ? "hidden" : "";
           target?.over?.(last.x, last.y, blockType);
         });
       };
@@ -605,6 +629,7 @@ export class MorphicToolboxCanvas {
         tile.releasePointerCapture?.(down.pointerId);
         cancelAnimationFrame(frame);
         target?.leave?.();
+        write(undefined);
         if (!ghost) return;
         ghost.remove();
         ghost = undefined;
@@ -630,6 +655,21 @@ export class MorphicToolboxCanvas {
       document.addEventListener("selectstart", prevent);
       window.addEventListener("keydown", onKey, true);
     });
+  }
+
+  /** The block as a code element writes it, as what follows the pointer over a codespace. */
+  private createDragText(blockType: string, elementName: string): HTMLElement | null {
+    const definition = this.definitions.get(blockType);
+    const text = definition ? this.createCodeText(definition, this.currentMode, elementName)?.trimEnd() : undefined;
+    if (!text) return null;
+    const holder = document.createElement("div");
+    holder.className = `morphic-drag-text morphic-drag-text-${toModeClassToken(elementName)}`;
+    Object.assign(holder.style, { position: "fixed", left: "0", top: "0", margin: "0", pointerEvents: "none", zIndex: "2147483647" });
+    const rules = this.options.highlight === false ? undefined : this.code[elementName]?.highlighting;
+    ensureDragTextStyles(elementName, rules?.colors);
+    if (rules) holder.innerHTML = highlightedHtml(text, rules);
+    else holder.textContent = text;
+    return holder;
   }
 
   private ensurePreviewWorkspace(): Blockly.WorkspaceSvg {

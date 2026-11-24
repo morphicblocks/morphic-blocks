@@ -8,14 +8,22 @@ import * as Blockly from "blockly";
  * is outlined, and the block let go takes that connection.
  */
 
+/** A code element a target shows as text, and the font it writes it in. */
+export interface TileTextPreview {
+  element: string;
+  font?: string;
+}
+
 /** Where a dragged tile can land. */
 export interface TileDropTarget {
   element: HTMLElement;
   /**
-   * What the tile turns into over the target: `"block"` when the target
-   * draws the block itself. Without it the tile stays as it is.
+   * What the tile turns into over the target, which is what the target
+   * shows: `"block"` when the target draws the block itself, or the code
+   * element the block is written in as text. Without it the tile stays as
+   * it is.
    */
-  preview?: () => "block" | undefined;
+  preview?: () => "block" | TileTextPreview | undefined;
   /** The tile is over the target at this point. */
   over?(x: number, y: number, blockType: string): void;
   /** The tile left the target or the drag ended. */
