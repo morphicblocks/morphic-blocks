@@ -221,8 +221,8 @@ describe("dropping a tile", () => {
     };
     try {
       // Private: what a drop of a tile at a point of the page does.
-      (engine as unknown as { toolboxCanvas: { createBlockAtPosition(type: string, x: number, y: number): void } })
-        .toolboxCanvas.createBlockAtPosition("add", 400, 400);
+      (engine as unknown as { toolboxCanvas: { workspaceTarget: { drop(type: string, x: number, y: number): void } } })
+        .toolboxCanvas.workspaceTarget.drop("add", 400, 400);
     } finally {
       Blockly.BlockSvg.prototype.render = render;
     }

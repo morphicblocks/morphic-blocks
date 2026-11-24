@@ -1,7 +1,7 @@
 import * as Blockly from "blockly";
 import { getLifecycleBehavior } from "./behavior-runtime";
 import { resolveBlocklyType } from "./block-namespace";
-import { addBlockAt, workspacePoint } from "./tile-drop";
+import { workspaceDropTarget, type TileDropTarget } from "./tile-drop";
 import { applyBlockView } from "./block-view";
 import { generateTextFromWorkspace } from "./template-codegen";
 import { ensureTileHighlightStyles, ensureTileTouchStyles, ensureToolboxScrollStyles } from "./styles";
@@ -29,20 +29,6 @@ import type {
 
 /** Numbers the category tile groups, so their ids stay unique on the page. */
 let categoryCount = 0;
-
-/**
- * Where a dragged tile can land. The toolbox drags its tiles itself, with
- * the mouse, a finger or a pen alike: the browser's own drag and drop does
- * not start from a finger, and shows one picture of the tile all the way.
- */
-export interface TileDropTarget {
-  element: HTMLElement;
-  /** The tile is over the target at this point. */
-  over?(x: number, y: number): void;
-  /** The tile left the target or the drag ended. */
-  leave?(): void;
-  drop(blockType: string, x: number, y: number): void;
-}
 
 /** Sideways movement in pixels before a press on a tile becomes a drag. */
 const TOUCH_DRAG_DISTANCE = 8;
@@ -92,6 +78,7 @@ export class MorphicToolboxCanvas {
 
   /** Targets besides the workspace, such as codespaces, for touch drags. */
   private readonly dropTargets: () => TileDropTarget[];
+  private readonly workspaceTarget: TileDropTarget;
   /** Names of the collapsed categories; kept across redraws. */
   private readonly collapsedCategories = new Set<string>();
   /** Each drawn category's parts, to collapse or expand without a redraw. */
@@ -140,6 +127,12 @@ export class MorphicToolboxCanvas {
     this.options = params.options ?? {};
     this.grouped = params.grouped ?? true;
     this.dropTargets = params.dropTargets ?? (() => []);
+    this.workspaceTarget = workspaceDropTarget(
+      this.workspaceContainer,
+      this.workspace,
+      () => this.workspace,
+      (blockType) => resolveBlocklyType(blockType, this.definitions),
+    );
     const collapsed = this.options.collapsed;
     const names = collapsed === true ? (this.options.categories ?? []).map((c) => c.name) : collapsed || [];
     for (const name of names) this.collapsedCategories.add(name);
@@ -172,6 +165,7 @@ export class MorphicToolboxCanvas {
   }
 
   dispose(): void {
+    this.workspaceTarget.leave?.();
     this.container.removeEventListener("scroll", this.onScroll);
     this.resizeObserver?.disconnect();
     this.container.classList.remove(
@@ -503,15 +497,11 @@ export class MorphicToolboxCanvas {
     return parts.join(", ") || definition.identifier;
   }
 
-  /** The target under a point: a codespace, else the workspace. */
+  /** The target under a point: a codespace or an added workspace, else the workspace. */
   private dropTargetAt(x: number, y: number): TileDropTarget | undefined {
     const hit = document.elementFromPoint(x, y);
     if (!hit) return undefined;
-    const workspace: TileDropTarget = {
-      element: this.workspaceContainer,
-      drop: (blockType, dropX, dropY) => this.createBlockAtPosition(blockType, dropX, dropY),
-    };
-    return [...this.dropTargets(), workspace].find((target) => target.element.contains(hit));
+    return [...this.dropTargets(), this.workspaceTarget].find((target) => target.element.contains(hit));
   }
 
   /**
@@ -577,7 +567,9 @@ export class MorphicToolboxCanvas {
           const next = this.dropTargetAt(last.x, last.y);
           if (next !== target) target?.leave?.();
           target = next;
-          target?.over?.(last.x, last.y);
+          // Over a workspace the block itself is shown, in place of the tile's copy.
+          ghost.style.visibility = target?.preview?.() === "block" ? "hidden" : "";
+          target?.over?.(last.x, last.y, blockType);
         });
       };
 
@@ -816,14 +808,6 @@ export class MorphicToolboxCanvas {
     } catch {
       return null;
     }
-  }
-
-  private createBlockAtPosition(
-    blockType: string,
-    clientX: number,
-    clientY: number,
-  ): void {
-    addBlockAt(this.workspace, resolveBlocklyType(blockType, this.definitions), workspacePoint(this.workspace, clientX, clientY));
   }
 
   private resolveBlockIds(): string[] {

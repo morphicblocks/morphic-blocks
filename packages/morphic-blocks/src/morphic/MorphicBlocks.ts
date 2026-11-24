@@ -36,8 +36,8 @@ import { enforceStrictSlots } from "./strict-slots";
 import { parseTextToBlocks } from "./text-to-blocks";
 import { MorphicStyleManager, type MorphicModeStyle } from "./styles";
 import { toModeClassToken } from "./template";
-import { addBlockAt, workspacePoint } from "./tile-drop";
-import { MorphicToolboxCanvas, type TileDropTarget } from "./toolbox-canvas";
+import { workspaceDropTarget, type TileDropTarget } from "./tile-drop";
+import { MorphicToolboxCanvas } from "./toolbox-canvas";
 import { buildToolboxDefinition } from "./toolbox";
 import { resolveBlockSets } from "./block-sets";
 import { withAssetUrls } from "./asset-urls";
@@ -2741,20 +2741,15 @@ export class MorphicBlocks extends EventTarget {
   }
 
   /**
-   * Tiles dropped on an editable added workspace, with the mouse or by touch,
-   * add their block to the main workspace at the same spot; the view shows it
-   * with its next copy. Returns the teardown.
+   * Tiles dragged to an editable added workspace show as their block there
+   * and, let go, add it to the main workspace at the same spot; the view
+   * shows it with its next copy. Returns the teardown.
    */
   private attachWorkspaceTileDrop(view: Blockly.WorkspaceSvg, container: HTMLElement): () => void {
-    const add = (blockType: string, clientX: number, clientY: number): void => {
-      const main = this.workspace;
-      if (!main) return;
-      // The view is a copy of the program: the same place there.
-      addBlockAt(main, resolveBlocklyType(blockType, this.definitions), workspacePoint(view, clientX, clientY));
-    };
-    const target: TileDropTarget = { element: container, drop: add };
+    const target = workspaceDropTarget(container, view, () => this.workspace, (blockType) => resolveBlocklyType(blockType, this.definitions));
     this.tileDropTargets.add(target);
     return () => {
+      target.leave?.();
       this.tileDropTargets.delete(target);
     };
   }
