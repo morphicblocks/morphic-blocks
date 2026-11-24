@@ -29,19 +29,21 @@ morphic-blocks/
 
 ### Key files
 
-- `src/morphic/MorphicBlocks.ts`: Main orchestration class (`mount`, `show`, `applyPreset`, `addView`, `generateJavaScript`, `generateText`, `loadText`, `changeRepeat`)
+- `src/morphic/MorphicBlocks.ts`: Main orchestration class (`mount`, `show`, `applyPreset`, `addView`, `generateJavaScript`, `generateText`, `loadText`, `loadValueText`, `changeRepeat`)
 - `src/morphic/block-view.ts`: Block rendering, class application, fields, connection management
 - `src/morphic/dropdown-fields.ts`: `MorphicDropdown` (menu classes) and `MorphicReference` (reference fields), and `keepReferencesInStep` (renames, new references)
 - `src/morphic/strict-slots.ts`: strict slots, added to the workspace's connection checker
 - `src/morphic/parent-field.ts`: the field a `%parent.NAME` token shows
 - `src/morphic/repeat-slots.ts`: repeating slots (entry names, counts, the state saved with a block)
-- `src/morphic/text-to-blocks.ts`: `parseTextToBlocks`, behind `loadText()`: text of a code element back into blocks, each template as its own pattern
+- `src/morphic/text-to-blocks.ts`: `parseTextToBlocks`, behind `loadText()`: text of a code element back into blocks, each template as its own pattern; `parseValueToBlocks`, behind `loadValueText()`: one value for a slot
 - `src/morphic/operators.ts`: the order of operators in text (ranks by sign, `code.<element>.operators`) and what each slot takes without brackets (`slotBound`), one rule for the writer and the reader
 - `src/morphic/block-namespace.ts`: Clean ↔ `morphic:` Blockly-type translation (collision isolation)
 - `src/morphic/template.ts`: Template parsing (`%1`, `%NAME`, `<img>`), `toModeClassToken` (names into classes; public as `toClassToken`)
 - `src/morphic/codegen.ts`: One-way code generation via behavior functions
 - `src/morphic/view-resolver.ts`: Which element a block's template comes from (`resolveElementView` for views, `resolveBlockView` for tiles)
 - `src/morphic/toolbox-canvas.ts`: The HTML toolbox (tiles, categories, drag, keyboard, custom elements)
+- `src/morphic/tile-drop.ts`: tiles dragged to a workspace: the block shown under the pointer, the connection in reach outlined, and the dropped block connected there (`TileDropTarget`, `workspaceDropTarget`, `addBlockAt`)
+- `src/morphic/typed-values.ts`: number fields on blocks that take any typed value (`watchTypedValues`)
 - `src/morphic/styles.ts`: CSS/style management, mode coverage validation
 - `src/morphic/validate-definitions.ts`: Mount-time checks (errors stop the mount, warnings go to `onWarning`); every message is listed on the docs' Errors & Warnings page
 - `src/morphic/check-definitions.ts`: the preset and view checks, and `checkDefinitions` (public): every check `mount()` runs on a definitions file, without mounting (tools like Studio use it)
@@ -82,6 +84,8 @@ A **reference** field (`{ "type": "reference", "to": "class_define.NAME" }`, or 
 
 **Text both ways:** `generateText(element)` returns the program as a code element writes it; `loadText(text, { element })` reads such text back into blocks (valid text only, one undo step, `{ ok, line, message }` on a line that fits no block). Where two blocks write the same text, declared names decide (a reference prefers a declared name, a declaration a new one). Text views bracket a composed value where the text around its slot binds to it (`%1 %OP %2`, `-%1`, `%1.length`; a slot between brackets or commas, or after a statement's keyword, stands free), unless the value is one piece (its template closes itself, `max(%1, %2)`, `[%1]`, or only goes on from the value in front, `%1[%2]`) or the order of operators lets it stand free: a template that is an operator (`%1 %OP %2`, `not %1`, a repeating slot with a sign as separator) has the rank of its sign, from a default table that `code.<element>.operators` changes per sign (`false` turns it off; `direction: "any"` for a sign that needs no brackets beside itself, a `<<` stream), a ranked sign beside a slot of any other template counts too (`i < %1`), and `loadText` reads by the same order. A text field between quote marks is written with a backslash in front of the mark and of a backslash, and read back without.
 
+**Typed values:** `loadValueText(text, { element, block, slot })` reads one value (`42`, `x`, `x + 1`) into a value slot, in place of what it held, as one undo step; it returns `{ ok }` or `{ ok: false, reason, name?, message }` with the reason `no-block`, `unknown-name` (asked as the reference's menu would be, scope included) or `wrong-slot`. Editable views use it: in a codespace a click on a number, a name or an empty slot opens a text input, on blocks a number field takes any text. A number still changes the field; a text field stays a text. A value that is not taken changes nothing, stays in the input with `morphic-value-rejected`, and goes to the mount option `onValueRejected`; the message is the app's.
+
 **Packages:** `define({ blocks: standard, languages: { python, java } }, own, ownBehaviors)` from `@morphicblocks/blocks` returns ordinary definitions and behaviors: each language becomes a code element under its key, each standard block gets the languages' templates, and the app's own entries win (settings one by one, blocks by identifier). A language is `{ code, blocks, display?, separators? }`; `packages/languages/test/coverage.test.ts` holds the rules each one keeps, including the round trip through `loadText`.
 
 ## Elements, modes, presets
@@ -99,7 +103,7 @@ A **reference** field (`{ "type": "reference", "to": "class_define.NAME" }`, or 
 - `toolbox.label` names tiles for screen readers after an element (e.g. a hidden `spoken-de`); presses on controls inside a custom element neither drag the tile nor add the block.
 - Names: the docs' Naming page recommends kebab-case and a suffix per kind (`…-tiles`, `…-preset`, `…-pane`), other styles work too; a framework word as a name (`FRAMEWORK_WORDS`) and a name used for two kinds warn. An element cannot be called `default`.
 
-**The HTML toolbox** (`toolboxContainer` / `mountToolbox`) replaces Blockly's flyout. Tiles are HTML; code shown as a block is drawn in a hidden Blockly workspace that takes `media`, `renderer`, `theme` and `rtl` from the host workspace and never loads sounds. Its default styles use `:where()`, so app CSS always wins.
+**The HTML toolbox** (`toolboxContainer` / `mountToolbox`) replaces Blockly's flyout. Tiles are HTML; code shown as a block is drawn in a hidden Blockly workspace that takes `media`, `renderer`, `theme` and `rtl` from the host workspace and never loads sounds. Its default styles use `:where()`, so app CSS always wins. The toolbox drags its tiles itself (pointer events for mouse, touch and pen, never the browser's drag and drop): a copy of the tile follows the pointer and turns into what the view under it shows, the block over an editable workspace (`morphic-drag-preview`, made with events off, with the connection in reach outlined) and the block's text over an editable codespace (`morphic-drag-text`). Let go within Blockly's snap radius of a connection the workspace allows, the block connects there, as one undo step.
 
 ## Sandbox (`apps/sandbox`)
 
@@ -109,7 +113,7 @@ Dev app and test bed for every feature; change it freely, commit it separately. 
 
 ## Roadmap
 
-**Upcoming:** a natural-language locale layer (an external translation table per locale, orthogonal to modes); inline edits for `FieldVariable` / `FieldCheckbox`; the rest of bidirectional sync (half-typed text and draft blocks, typing in the codespace, keeping a block's identity across an edit); typed parameters and results for Java and Go; optional Monaco; a package architecture refactor as the final cleanup.
+**Upcoming:** a `toolbox.dragPreview` option (what a dragged tile shows, per view); a natural-language locale layer (an external translation table per locale, orthogonal to modes); inline edits for `FieldVariable` / `FieldCheckbox`; the rest of bidirectional sync (half-typed text and draft blocks, typing in the codespace, keeping a block's identity across an edit); typed parameters and results for Java and Go; optional Monaco; a package architecture refactor as the final cleanup.
 
 **Not planned:** multi-language code generation. Behaviors already write whatever code the developer wants, elements already show any language, and execution is JavaScript, so per-language generators would add upkeep without benefit.
 
