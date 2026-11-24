@@ -155,6 +155,42 @@ export class MorphicReference extends MorphicDropdown {
   }
 }
 
+/**
+ * The names a reference field would list at a place where no block is yet:
+ * `inside` is the block the reference would sit in. What `declaredNames()`
+ * gives a reference that is on the workspace.
+ */
+export function declaredNamesAt(
+  workspace: Blockly.Workspace,
+  to: string | string[],
+  scope: string | string[] | undefined,
+  inside: Blockly.Block | null,
+): string[] {
+  const scopes = [scope ?? []].flat().map(toBlocklyType);
+  let around: Blockly.Block | null | undefined;
+  if (scopes.length > 0) {
+    around = inside;
+    while (around && !scopes.includes(around.type)) around = around.getSurroundParent();
+  }
+  const within = (block: Blockly.Block): boolean => {
+    if (around === undefined) return true;
+    for (let parent = block.getSurroundParent(); parent; parent = parent.getSurroundParent()) {
+      if (parent === around) return true;
+    }
+    return false;
+  };
+  const names = new Set<string>();
+  for (const target of [to].flat().map(parseReferenceTarget)) {
+    if (!target) continue;
+    for (const block of workspace.getBlocksByType(toBlocklyType(target.block), false)) {
+      if (block.isInsertionMarker() || !within(block)) continue;
+      const name = block.getFieldValue(target.field);
+      if (typeof name === "string" && name !== "") names.add(name);
+    }
+  }
+  return [...names];
+}
+
 /** The edits (event groups) whose blocks bring their own names, e.g. blocks read from text. */
 const ownNames = new Set<string>();
 

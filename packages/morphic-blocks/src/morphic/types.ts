@@ -913,6 +913,22 @@ export interface MorphicPlaceholderRange {
 /** What `loadText()` returns: how many blocks the text became, or the line that fits no block. */
 export type MorphicTextLoadResult = { ok: true; blocks: number } | { ok: false; line: number; message: string };
 
+/**
+ * Why a typed value was not taken: no block writes the text (`"no-block"`),
+ * it names something nothing declares at that place (`"unknown-name"`), or
+ * the slot does not take the value (`"wrong-slot"`).
+ */
+export type MorphicValueRejection = "no-block" | "unknown-name" | "wrong-slot";
+
+/**
+ * What `loadValueText()` returns: how many blocks the text became, or why
+ * nothing changed. `name` is the unknown name; `message` says the reason in
+ * English, for logs or as a text to start from.
+ */
+export type MorphicValueLoadResult =
+  | { ok: true; blocks: number }
+  | { ok: false; reason: MorphicValueRejection; name?: string; message: string };
+
 /** Where the entries of a repeating slot end in generated text; text views put the slot's buttons there. */
 export interface MorphicRepeatRange {
   blockId: string;

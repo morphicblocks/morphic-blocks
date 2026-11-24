@@ -21,7 +21,7 @@ import {
 } from "./block-view";
 import { BLOCK_ID_DRAG_KEY, MorphicCodeEditor, getActiveGripDragSourceId, setActiveGripDragSourceId } from "./code-editor";
 import { resolveBlocklyType, toBlocklyType, toCleanId } from "./block-namespace";
-import { keepNamesOf, keepReferencesInStep } from "./dropdown-fields";
+import { declaredNamesAt, keepNamesOf, keepReferencesInStep, parseReferenceTarget } from "./dropdown-fields";
 import { generateJavaScriptFromWorkspace, generateJavaScriptWithMetadataFromWorkspace } from "./codegen";
 import { generateTextFromWorkspace } from "./template-codegen";
 import { MorphicSelectionSync } from "./selection-sync";
@@ -31,9 +31,9 @@ import { validateDefinitions } from "./validate-definitions";
 import { checkPresets, checkViewDeclarations, movedDefinitionErrors, normalizeViews } from "./check-definitions";
 import { resolveDefaultConfig, resolveElementType, withCodeSettings } from "./element-types";
 import { formatValue } from "./value-format";
-import { loadRepeatState, repeatCount, repeatInputName, repeatingSlots, saveRepeatState, setRepeatCount } from "./repeat-slots";
+import { loadRepeatState, repeatCount, repeatInputName, repeatingSlots, saveRepeatState, setRepeatCount, slotOfInput } from "./repeat-slots";
 import { enforceStrictSlots } from "./strict-slots";
-import { parseTextToBlocks } from "./text-to-blocks";
+import { parseTextToBlocks, parseValueToBlocks } from "./text-to-blocks";
 import { MorphicStyleManager, type MorphicModeStyle } from "./styles";
 import { toModeClassToken } from "./template";
 import { workspaceDropTarget, type TileDropTarget } from "./tile-drop";
@@ -62,6 +62,7 @@ import type {
   MorphicModeName,
   MorphicMountConfig,
   MorphicTextLoadResult,
+  MorphicValueLoadResult,
   MorphicPlaceholderEditTarget,
   MorphicPresetDefinition,
   MorphicBlockSet,
@@ -1339,6 +1340,111 @@ export class MorphicBlocks extends EventTarget {
       if (!group) Blockly.Events.setGroup(false);
     }
     return { ok: true, blocks: read.blocks };
+  }
+
+  /**
+   * Put the value that `text` writes in a code element into a value slot of
+   * a block: `engine.loadValueText("x + 1", { element: "python", block, slot: "TIMES" })`.
+   * The text becomes the blocks that write it (a name, a number, an operator
+   * with its parts) and takes the place of what the slot held; one undo
+   * brings that back. When no block writes the text, a name in it is declared
+   * nowhere the slot can see, or the slot does not take the value, nothing
+   * changes and the result says which.
+   */
+  public loadValueText(
+    text: string,
+    options: { element: string; block: Blockly.Block | string; slot: string },
+  ): MorphicValueLoadResult {
+    if (!this.workspace || !this.mountConfig) {
+      throw new Error("MorphicBlocks must be mounted before loadValueText can be used.");
+    }
+    this.checkViewElement("loadValueText", options.element);
+    const workspace = this.workspace;
+    // A block of a view that copies the program stands for the program's own.
+    const block = workspace.getBlockById(typeof options.block === "string" ? options.block : options.block.id);
+    const connection = block?.getInput(options.slot)?.connection;
+    if (!block || !connection || connection.type !== Blockly.ConnectionType.INPUT_VALUE) {
+      throw new Error(`loadValueText: the block has no value slot "${options.slot}".`);
+    }
+
+    const definition = this.definitions.get(toCleanId(block.type));
+    const read = parseValueToBlocks(text, options.element, this.definitions, this.mountConfig.code?.[options.element], {
+      slot: definition ? slotOfInput(definition, options.slot) : undefined,
+      names: this.declaredNameKeys(),
+    });
+    if (!read.ok) return read;
+    const unknown = this.unknownNameIn(read.block, block);
+    if (unknown !== undefined) {
+      return { ok: false, reason: "unknown-name", name: unknown, message: `"${unknown}" is not declared here.` };
+    }
+
+    // Built first, off the record: a value the workspace refuses leaves no trace.
+    let made: Blockly.Block;
+    Blockly.Events.disable();
+    try {
+      made = Blockly.serialization.blocks.append(read.block, workspace);
+      if (!made.outputConnection || !workspace.connectionChecker.canConnect(connection, made.outputConnection, false)) {
+        made.dispose(false);
+        return { ok: false, reason: "wrong-slot", message: `This slot does not take ${text.trim()}.` };
+      }
+    } finally {
+      Blockly.Events.enable();
+    }
+
+    const group = Blockly.Events.getGroup();
+    if (!group) Blockly.Events.setGroup(true);
+    // The names are the text's own: no reference takes another one.
+    keepNamesOf(Blockly.Events.getGroup());
+    try {
+      Blockly.Events.fire(new (Blockly.Events.get(Blockly.Events.BLOCK_CREATE))(made));
+      // The value the slot held gives way; a default comes back by itself when the new one leaves.
+      const held = connection.targetBlock();
+      if (held && !held.isShadow()) held.dispose(false);
+      connection.connect(made.outputConnection!);
+    } finally {
+      if (!group) Blockly.Events.setGroup(false);
+    }
+    return { ok: true, blocks: read.blocks };
+  }
+
+  /** Every name the program declares, as the text reader knows names: `<block>.<FIELD>=<name>`. */
+  private declaredNameKeys(): Set<string> {
+    const keys = new Set<string>();
+    if (!this.workspace) return keys;
+    const targets = new Set<string>();
+    for (const definition of this.definitions.values()) {
+      for (const field of Object.values(definition.fields ?? {})) {
+        if (field.type === "reference") for (const target of [field.to].flat()) targets.add(target);
+      }
+    }
+    for (const key of targets) {
+      const target = parseReferenceTarget(key);
+      if (!target) continue;
+      for (const block of this.workspace.getBlocksByType(toBlocklyType(target.block), false)) {
+        const name = block.getFieldValue(target.field);
+        if (typeof name === "string" && name !== "") keys.add(`${key}=${name}`);
+      }
+    }
+    return keys;
+  }
+
+  /**
+   * The first name in blocks read from text that nothing declares where they
+   * are meant to go: `inside` is the block whose slot takes them. Each
+   * reference is asked as its menu would be, scope included.
+   */
+  private unknownNameIn(state: Blockly.serialization.blocks.State, inside: Blockly.Block): string | undefined {
+    const definition = this.definitions.get(toCleanId(state.type));
+    for (const [name, field] of Object.entries(definition?.fields ?? {})) {
+      if (field.type !== "reference") continue;
+      const value = String(state.fields?.[name] ?? "");
+      if (!declaredNamesAt(inside.workspace, field.to, field.scope, inside).includes(value)) return value;
+    }
+    for (const input of Object.values(state.inputs ?? {})) {
+      const unknown = input.block ? this.unknownNameIn(input.block, inside) : undefined;
+      if (unknown !== undefined) return unknown;
+    }
+    return undefined;
   }
 
   public generateJavaScriptWithMetadata(): MorphicCodeGenerationResult {

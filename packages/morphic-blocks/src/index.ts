@@ -68,6 +68,8 @@ export type {
   MorphicRepeatConfig,
   MorphicRepeatRange,
   MorphicTextLoadResult,
+  MorphicValueLoadResult,
+  MorphicValueRejection,
   MorphicRenderContext,
   MorphicResolvedView,
   MorphicStyleBundle,

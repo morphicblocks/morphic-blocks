@@ -34,6 +34,19 @@ export type MorphicTextParseResult =
   | { ok: true; stacks: BlockState[]; blocks: number }
   | { ok: false; line: number; message: string };
 
+/** Where one typed value is meant to go: the slot, and the names the program declares. */
+export interface MorphicValuePlace {
+  /** The slot's definition; without one, any value fits. */
+  slot?: MorphicInputSlotDefinition;
+  /** Every name the program declares, as `<block>.<FIELD>=<name>`. */
+  names: ReadonlySet<string>;
+}
+
+/** What reading one value gives: its block (with the blocks in it), or why the text is none. */
+export type MorphicValueParseResult =
+  | { ok: true; block: BlockState; blocks: number }
+  | { ok: false; reason: "no-block" | "wrong-slot"; message: string };
+
 type Token =
   | { kind: "text"; value: string }
   | { kind: "field"; name: string; field: MorphicFieldDefinition | undefined }
@@ -116,7 +129,35 @@ export function parseTextToBlocks(
   definitions: ReadonlyMap<string, MorphicBlockDefinition>,
   settings: MorphicCodeElementConfig = {},
 ): MorphicTextParseResult {
-  const text = source.replace(/\r\n?/g, "\n");
+  return read(source, element, definitions, settings) as MorphicTextParseResult;
+}
+
+/**
+ * Read `source` as one value written in the code element `element`, for a
+ * slot: `x + 1` gives the operator's block with a name and a number in it.
+ * The slot's check and strict rule decide what fits, as they do for a block
+ * dragged there, and the order of operators groups the parts. Brackets
+ * around the whole value are never needed: the blocks hold the structure.
+ */
+export function parseValueToBlocks(
+  source: string,
+  element: string,
+  definitions: ReadonlyMap<string, MorphicBlockDefinition>,
+  settings: MorphicCodeElementConfig = {},
+  place: MorphicValuePlace,
+): MorphicValueParseResult {
+  return read(source, element, definitions, settings, place) as MorphicValueParseResult;
+}
+
+function read(
+  source: string,
+  element: string,
+  definitions: ReadonlyMap<string, MorphicBlockDefinition>,
+  settings: MorphicCodeElementConfig,
+  place?: MorphicValuePlace,
+): MorphicTextParseResult | MorphicValueParseResult {
+  const lines = source.replace(/\r\n?/g, "\n");
+  const text = place ? lines.trim() : lines;
   const keywords = new Set(settings.highlighting?.keywords ?? []);
   const comment = settings.highlighting?.comment;
   const typeNames = Object.values(settings.types ?? {}).sort((a, b) => b.length - a.length);
@@ -710,6 +751,18 @@ export function parseTextToBlocks(
     const result = { stacks, pos };
     bodies.set(memo, result);
     return result;
+  }
+
+  if (place) {
+    // One value: the names are the program's, and the value is the whole text.
+    const known: Env = { has: (key) => place.names.has(key), key: "" };
+    const whole = (found: Candidate[]): Candidate | undefined => found.find((candidate) => candidate.end === text.length);
+    const value = whole(valuesAt(0, WHOLE, known, place.slot));
+    if (value) return { ok: true, block: value.state, blocks: value.count };
+    if (place.slot && whole(valuesAt(0, WHOLE, known))) {
+      return { ok: false, reason: "wrong-slot", message: `This slot does not take ${text}.` };
+    }
+    return { ok: false, reason: "no-block", message: hint.message || `No block writes "${text}".` };
   }
 
   // Read twice: the first time finds the names the text declares anywhere,
