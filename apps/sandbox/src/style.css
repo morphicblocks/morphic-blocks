@@ -752,3 +752,19 @@ body {
 }
 #text-error { margin: 0; padding: 0 10px; font-size: 13px; color: #e5484d; }
 #text-error:not(:empty) { padding: 6px 10px; border-top: 1px solid var(--border); }
+
+/* A typed value that was not taken: the app's own message. */
+#value-notice {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  z-index: 1000;
+  padding: 8px 14px;
+  border: 1px solid #e5484d;
+  border-radius: 6px;
+  background: var(--bg-panel);
+  color: var(--text);
+  font-size: 13px;
+}
+#value-notice[hidden] { display: none; }

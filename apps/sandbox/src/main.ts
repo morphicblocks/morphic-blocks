@@ -2,6 +2,7 @@ import {
   makeResizable,
   MorphicBlocks,
   type MorphicPresetDefinition,
+  type MorphicRejectedValue,
 } from "morphic-blocks";
 import { define, pick, standard as standardBlocks } from "@morphicblocks/blocks";
 import { go, javascript, python, rust } from "@morphicblocks/languages";
@@ -216,6 +217,7 @@ const mounted = engine.mount({
   themes: Object.fromEntries([...readOnlyTextViews].map((name) => [name, previewThemeFor(currentTheme)])),
   preset: presets[0]?.name,
   onPresetApplied: handlePresetApplied,
+  onValueRejected: showRejectedValue,
   modesFolder: modeStyles,
   toolbox: {
     touch: query.get("touch") !== "off",
@@ -247,6 +249,23 @@ const mounted = engine.mount({
   },
 });
 
+
+// ── Typed values ───────────────────────────────────────
+// The framework says why a typed value was not taken; the words are the app's.
+
+function showRejectedValue(rejected: MorphicRejectedValue): void {
+  const notice = document.getElementById("value-notice") ?? document.body.appendChild(document.createElement("div"));
+  notice.id = "value-notice";
+  notice.setAttribute("role", "status");
+  notice.textContent = {
+    "unknown-name": `There is no "${rejected.name}" here yet. Create it first.`,
+    "no-block": `No block writes "${rejected.text}".`,
+    "wrong-slot": `"${rejected.text}" does not fit this slot.`,
+  }[rejected.reason];
+  notice.hidden = false;
+  window.clearTimeout(Number(notice.dataset.timer));
+  notice.dataset.timer = String(window.setTimeout(() => (notice.hidden = true), 4000));
+}
 
 // ── Preset Buttons ─────────────────────────────────────
 
