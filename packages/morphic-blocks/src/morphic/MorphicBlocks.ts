@@ -38,6 +38,7 @@ import { MorphicStyleManager, type MorphicModeStyle } from "./styles";
 import { toModeClassToken } from "./template";
 import { workspaceDropTarget, type TileDropTarget } from "./tile-drop";
 import { MorphicToolboxCanvas } from "./toolbox-canvas";
+import { NUMBER_TEXT, watchTypedValues, type TypedValueTaker } from "./typed-values";
 import { buildToolboxDefinition } from "./toolbox";
 import { resolveBlockSets } from "./block-sets";
 import { withAssetUrls } from "./asset-urls";
@@ -213,9 +214,6 @@ function warnWhenMediaMissing(media: string, warn: (message: string) => void): v
   };
   probe.src = `${media}sprites.png`;
 }
-
-/** A number as a number field takes it. */
-const NUMBER_TEXT = /^-?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][-+]?\d+)?$/;
 
 /** Where a mount's warnings go: the host's `onWarning`, or the console. */
 const warnFor = (config: Pick<MorphicMountConfig, "onWarning">): ((message: string) => void) =>
@@ -482,6 +480,15 @@ export class MorphicBlocks extends EventTarget {
       ...(resolvedConfig.canvasToolbox ? {} : { toolbox: this.toolboxDefinition }),
     });
     enforceStrictSlots(this.workspace);
+    if (programView && programEditable) {
+      // A number in a slot takes any value typed into it, as the view's element writes it.
+      watchTypedValues(this.workspace, (field) =>
+        this.typedValueTaker(field, () => {
+          const shown = this.mountConfig;
+          return shown?.programView ? { name: shown.programView, element: shown.workspaceElement } : undefined;
+        }),
+      );
+    }
     keepReferencesInStep(this.workspace);
     this.workspace.addChangeListener(this.onWorkspaceChange);
     workspaceOwners.set(this.workspace, this);
@@ -1358,6 +1365,15 @@ export class MorphicBlocks extends EventTarget {
     text: string,
     options: { element: string; block: Blockly.Block | string; slot: string },
   ): MorphicValueLoadResult {
+    return this.readValueText(text, options, false);
+  }
+
+  /** `loadValueText()`, or with `check` only its answer: nothing changes then. */
+  private readValueText(
+    text: string,
+    options: { element: string; block: Blockly.Block | string; slot: string },
+    check: boolean,
+  ): MorphicValueLoadResult {
     if (!this.workspace || !this.mountConfig) {
       throw new Error("MorphicBlocks must be mounted before loadValueText can be used.");
     }
@@ -1389,6 +1405,10 @@ export class MorphicBlocks extends EventTarget {
       if (!made.outputConnection || !workspace.connectionChecker.canConnect(connection, made.outputConnection, false)) {
         made.dispose(false);
         return { ok: false, reason: "wrong-slot", message: `This slot does not take ${text.trim()}.` };
+      }
+      if (check) {
+        made.dispose(false);
+        return { ok: true, blocks: read.blocks };
       }
     } finally {
       Blockly.Events.enable();
@@ -2685,6 +2705,7 @@ export class MorphicBlocks extends EventTarget {
       move: { scrollbars: true, drag: true, wheel: true },
     });
     enforceStrictSlots(mirror);
+    if (editable) watchTypedValues(mirror, (field) => this.typedValueTaker(field, () => view));
     workspaceOwners.set(mirror, this);
     this.viewWorkspaceElements.set(mirror, options.element);
     const view: AddedView = {
@@ -3009,10 +3030,10 @@ export class MorphicBlocks extends EventTarget {
    * it. A value that is not taken changes nothing and goes to the app's
    * `onValueRejected`; `false` then.
    */
-  private typeValue(view: { name: string; element: string }, blockId: string, slot: string, text: string): boolean {
+  private typeValue(view: { name: string; element: string }, blockId: string, slot: string, text: string, check = false): boolean {
     // The block may have gone while the input was open: nothing to do then.
     if (!this.workspace?.getBlockById(blockId)?.getInput(slot)) return true;
-    const result = this.loadValueText(text, { element: view.element, block: blockId, slot });
+    const result = this.readValueText(text, { element: view.element, block: blockId, slot }, check);
     if (result.ok) return true;
     this.mountConfig?.onValueRejected?.({
       view: view.name,
@@ -3022,6 +3043,24 @@ export class MorphicBlocks extends EventTarget {
       message: result.message,
     });
     return false;
+  }
+
+  /**
+   * What a workspace view does with text typed into a field: for the one
+   * field of a block that is a slot's whole value, read it as a value for
+   * that slot, as the view's element writes it. Nothing for any other field.
+   */
+  private typedValueTaker(field: Blockly.Field, view: () => { name: string; element: string } | undefined): TypedValueTaker | undefined {
+    const block = field.getSourceBlock();
+    const slot = block?.outputConnection?.targetConnection;
+    const input = slot?.getParentInput();
+    const shown = view();
+    if (!block || !slot || !input || !shown) return undefined;
+    const fields = block.inputList.flatMap((entry) => entry.fieldRow).filter((entry) => entry.name);
+    if (fields.length !== 1 || block.inputList.some((entry) => entry.connection)) return undefined;
+    // The view may be a copy of the program: the program's block has the same id.
+    const parentId = slot.getSourceBlock().id;
+    return (text, check) => this.typeValue(shown, parentId, input.name, text, check);
   }
 
   /**
