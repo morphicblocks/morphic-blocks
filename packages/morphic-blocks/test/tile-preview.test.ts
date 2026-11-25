@@ -186,6 +186,50 @@ describe("a tile dragged over a workspace", () => {
   });
 });
 
+describe("the copy of a dragged tile", () => {
+  test("sits in a layer of its own inside the toolbox, gone after the drag", async () => {
+    const { toolboxContainer, dragTo, letGo, ghost } = await setUp();
+
+    await dragTo(5, 5, toolboxContainer);
+
+    const layer = ghost()!.parentElement!;
+    expect(layer.classList.contains("morphic-drag-layer")).toBe(true);
+    expect(layer.parentElement).toBe(toolboxContainer);
+
+    letGo(5, 5);
+    expect(toolboxContainer.querySelector(".morphic-drag-layer")).toBeNull();
+  });
+
+  test("is shown on top of the page where the browser can do that", async () => {
+    const { toolboxContainer, dragTo, letGo, ghost } = await setUp();
+    const proto = HTMLElement.prototype as unknown as { showPopover?: () => void };
+    let shownOnTop: Element | undefined;
+    proto.showPopover = function (this: Element) {
+      shownOnTop = this;
+    };
+    try {
+      await dragTo(5, 5, toolboxContainer);
+
+      expect(shownOnTop).toBe(ghost()!.parentElement);
+      expect(ghost()!.parentElement!.getAttribute("popover")).toBe("manual");
+      expect(toolboxContainer.classList.contains("morphic-toolbox-dragging")).toBe(false);
+      letGo(5, 5);
+    } finally {
+      delete proto.showPopover;
+    }
+  });
+
+  test("else the toolbox drops the fade at its edges for as long as the drag lasts", async () => {
+    const { toolboxContainer, dragTo, letGo } = await setUp();
+
+    await dragTo(5, 5, toolboxContainer);
+    expect(toolboxContainer.classList.contains("morphic-toolbox-dragging")).toBe(true);
+
+    letGo(5, 5);
+    expect(toolboxContainer.classList.contains("morphic-toolbox-dragging")).toBe(false);
+  });
+});
+
 describe("a read only workspace", () => {
   test("shows no block and takes none", async () => {
     const { dragTo, letGo, shown, ghost } = await setUp({ workspace: { kind: "workspace", editable: false }, codespace: "codespace" });

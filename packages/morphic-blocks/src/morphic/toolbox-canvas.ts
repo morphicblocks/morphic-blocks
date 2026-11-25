@@ -529,10 +529,17 @@ export class MorphicToolboxCanvas {
       // inside a zoomed or transformed element moves them.
       let origin = { x: 0, y: 0 };
       let scale = 1;
+      let size = 1;
       let frame = 0;
+
+      // What follows the pointer sits in a layer of its own, shown on top of
+      // the page: a toolbox that scrolls, fades its edge, or lies under
+      // another pane would otherwise cut it off.
+      let layer: HTMLElement | undefined;
 
       const start = () => {
         if (ghost) return;
+        layer = this.createDragLayer();
         ghost = tile.cloneNode(true) as HTMLElement;
         ghost.classList.add("morphic-drag-ghost");
         ghost.removeAttribute("tabindex");
@@ -546,8 +553,9 @@ export class MorphicToolboxCanvas {
           // A transition on the app's tiles would trail every move.
           transition: "none",
           animation: "none",
+          transformOrigin: "0 0",
         });
-        this.container.appendChild(ghost);
+        layer.appendChild(ghost);
         const at0 = ghost.getBoundingClientRect();
         ghost.style.left = "100px";
         scale = (ghost.getBoundingClientRect().left - at0.left) / 100 || 1;
@@ -557,6 +565,13 @@ export class MorphicToolboxCanvas {
           top: `${(rect.top - origin.y) / scale}px`,
           width: `${rect.width / scale}px`,
         });
+        // On top of the page nothing around the toolbox sizes the copy any
+        // more: a toolbox that is zoomed or scaled shows its tiles in another
+        // size than the copy, which is made up here.
+        const shown = (of: HTMLElement, width: number) => (of.offsetWidth > 0 && width > 0 ? width / of.offsetWidth : 1);
+        size = shown(tile, rect.width) / shown(ghost, ghost.getBoundingClientRect().width);
+        if (Math.abs(size - 1) < 0.01) size = 1;
+        else ghost.style.width = `${rect.width / scale / size}px`;
         follow();
       };
       const longPress = mouse ? 0 : window.setTimeout(start, LONG_PRESS_MS);
@@ -571,7 +586,7 @@ export class MorphicToolboxCanvas {
         if (!written) {
           const holder = this.createDragText(blockType, look.element);
           if (!holder) return;
-          this.container.appendChild(holder);
+          (layer ?? this.container).appendChild(holder);
           written = { element: look.element, holder };
         }
         if (look.font) written.holder.style.setProperty("--morphic-drag-text-font", look.font);
@@ -584,7 +599,8 @@ export class MorphicToolboxCanvas {
         frame = requestAnimationFrame(() => {
           frame = 0;
           if (!ghost) return;
-          ghost.style.transform = `translate(${(last.x - down.clientX) / scale}px, ${(last.y - down.clientY) / scale}px)`;
+          const moved = `translate(${(last.x - down.clientX) / scale}px, ${(last.y - down.clientY) / scale}px)`;
+          ghost.style.transform = size === 1 ? moved : `${moved} scale(${size})`;
           const next = this.dropTargetAt(last.x, last.y);
           if (next !== target) target?.leave?.();
           target = next;
@@ -633,6 +649,9 @@ export class MorphicToolboxCanvas {
         if (!ghost) return;
         ghost.remove();
         ghost = undefined;
+        layer?.remove();
+        layer = undefined;
+        this.container.classList.remove("morphic-toolbox-dragging");
         // The click that ends a drag with the mouse is no press on the tile.
         if (mouse) {
           const swallow = (e: Event) => e.stopPropagation();
@@ -655,6 +674,40 @@ export class MorphicToolboxCanvas {
       document.addEventListener("selectstart", prevent);
       window.addEventListener("keydown", onKey, true);
     });
+  }
+
+  /**
+   * The layer a dragged tile is shown in. It stays inside the toolbox, so the
+   * toolbox's and the mode's styles reach the copy, but the browser draws it
+   * on top of the page (as a popover), where nothing around the toolbox cuts
+   * it off. A browser without that keeps it in the toolbox, which then drops
+   * the fade at its edges for as long as the drag lasts.
+   */
+  private createDragLayer(): HTMLElement {
+    const layer = document.createElement("div");
+    layer.className = "morphic-drag-layer";
+    Object.assign(layer.style, {
+      position: "fixed",
+      inset: "0 auto auto 0",
+      width: "0",
+      height: "0",
+      margin: "0",
+      border: "0",
+      padding: "0",
+      overflow: "visible",
+      background: "transparent",
+      color: "inherit",
+      pointerEvents: "none",
+    });
+    this.container.appendChild(layer);
+    try {
+      layer.setAttribute("popover", "manual");
+      layer.showPopover();
+    } catch {
+      layer.removeAttribute("popover");
+      this.container.classList.add("morphic-toolbox-dragging");
+    }
+    return layer;
   }
 
   /** The block as a code element writes it, as what follows the pointer over a codespace. */
