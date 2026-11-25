@@ -59,9 +59,9 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-async function setUp(program = "let x = 1;\nprint(2);", views?: MorphicBlocksFormat["views"]) {
+async function setUp(program = "let x = 1;\nprint(2);", views?: MorphicBlocksFormat["views"], definitions = format) {
   const rejected: MorphicRejectedValue[] = [];
-  const engine = new MorphicBlocks({ ...format, ...(views ? { views } : {}) }, {});
+  const engine = new MorphicBlocks({ ...definitions, ...(views ? { views } : {}) }, {});
   engines.push(engine);
   await engine.mount({ workspaceContainer: div(), onValueRejected: (value) => rejected.push(value) });
   expect(engine.loadText(program, { element: "script" })).toMatchObject({ ok: true });
@@ -115,21 +115,21 @@ describe("a value typed into a number on a block", () => {
   });
 
   test("is read as the view's language writes it", async () => {
-    const { engine, edit, type, press, number, script, rejected } = await setUp();
+    const { engine, edit, type, press, number, script } = await setUp("let True = 1;\nprint(2);");
 
     const input = edit(number());
     type(input, "True");
     await press(input, "Enter");
-    expect(rejected.map((value) => value.reason)).toEqual(["unknown-name"]);
-    await press(input, "Escape");
+    expect(script()).toBe("let True = 1;\nprint(True);");
 
+    engine.getWorkspace()!.undo(false);
     engine.applyPreset("python-preset");
     await settle();
     const again = edit(number());
     type(again, "True");
     await press(again, "Enter");
 
-    expect(script()).toBe("let x = 1;\nprint(true);");
+    expect(script()).toBe("let True = 1;\nprint(true);");
   });
 
   test("a loose number takes a value in its place", async () => {
@@ -256,5 +256,70 @@ describe("typed values in other workspaces", () => {
 
     expect(rejected).toEqual([]);
     expect(field.getValue()).toBe(2);
+  });
+});
+
+describe("blocks that show words", () => {
+  const words: MorphicBlocksFormat = {
+    elementTypes: { words: "code", script: "code" },
+    modes: [{ name: "tiles", elements: ["words"] }],
+    blocks: [
+      { identifier: "print", elements: { words: "say %1", script: "print(%1);" }, inputSlots: { "1": { kind: "value", name: "VALUE" } }, shape: "statement" },
+      { identifier: "number", elements: { default: "%NUM" }, fields: { NUM: { type: "number", default: 0 } }, output: "Number" },
+      {
+        identifier: "create",
+        elements: { words: "set %NAME to %1", script: "let %NAME = %1;" },
+        fields: { NAME: { type: "text", default: "x" } },
+        inputSlots: { "1": { kind: "value", name: "VALUE" } },
+        shape: "statement",
+      },
+      {
+        identifier: "get",
+        elements: { words: "value of %NAME", script: "%NAME" },
+        fields: { NAME: { type: "reference", to: "create.NAME", default: "x" } },
+        output: "Number",
+      },
+      {
+        identifier: "math",
+        elements: { default: "%1 %OP %2" },
+        fields: { OP: { type: "dropdown", options: ["+", "-", "*", "/"] } },
+        inputSlots: { "1": { kind: "value", name: "A", check: "Number" }, "2": { kind: "value", name: "B", check: "Number" } },
+        output: "Number",
+      },
+    ],
+  };
+
+  test("take their own words", async () => {
+    const { edit, type, press, number, script } = await setUp(undefined, undefined, words);
+
+    const input = edit(number());
+    type(input, "value of x + 1");
+    await press(input, "Enter");
+
+    expect(script()).toBe("let x = 1;\nprint(x + 1);");
+  });
+
+  test("take the code of another element where the words do not fit", async () => {
+    const { edit, type, press, number, script, rejected } = await setUp(undefined, undefined, words);
+
+    const input = edit(number());
+    type(input, "x + 1");
+    await press(input, "Enter");
+
+    expect(script()).toBe("let x = 1;\nprint(x + 1);");
+    expect(rejected).toEqual([]);
+  });
+
+  test("say what the code is missing, not that no block writes it", async () => {
+    const { edit, type, press, number, script, rejected } = await setUp(undefined, undefined, words);
+
+    const input = edit(number());
+    type(input, "y + 1");
+    await press(input, "Enter");
+
+    expect(rejected).toEqual([{ view: "workspace", text: "y + 1", reason: "unknown-name", name: "y", message: '"y" is not declared here.' }]);
+    // The open editor shows what was typed; closed, the number is what it was.
+    await press(input, "Escape");
+    expect(script()).toBe("let x = 1;\nprint(2);");
   });
 });

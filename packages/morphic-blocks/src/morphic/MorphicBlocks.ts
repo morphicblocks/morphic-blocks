@@ -3145,14 +3145,36 @@ export class MorphicBlocks extends EventTarget {
 
   /**
    * Read a value typed in a view into its place (a slot, or where a loose
-   * value lies), as the view's element writes it. A value that is not taken
-   * changes nothing and goes to the app's `onValueRejected`; `false` then.
+   * value lies), as the view's element writes it. With `others`, text the
+   * view's element does not know is tried in the other code elements, in
+   * their order: blocks may show words (`Variable x`) where a person types
+   * the code they know (`x`). A value that is not taken changes nothing and
+   * goes to the app's `onValueRejected`; `false` then.
    */
-  private typeValue(view: { name: string; element: string }, place: { block: string; slot?: string }, text: string, check = false): boolean {
+  private typeValue(
+    view: { name: string; element: string },
+    place: { block: string; slot?: string },
+    text: string,
+    check = false,
+    others = false,
+  ): boolean {
     // The block may have gone while the input was open: nothing to do then.
     const block = this.workspace?.getBlockById(place.block);
     if (!block || (place.slot === undefined ? !block.outputConnection : !block.getInput(place.slot))) return true;
-    const result = this.readValueText(text, { element: view.element, ...place }, check);
+    let result = this.readValueText(text, { element: view.element, ...place }, check);
+    // A value the view's element knows but the slot does not take is settled.
+    if (!result.ok && result.reason !== "wrong-slot" && others) {
+      for (const element of Object.keys(this.elementTypes)) {
+        if (element === view.element || resolveElementType(this.elementTypes[element]) !== "code") continue;
+        const other = this.readValueText(text, { element, ...place }, check);
+        if (other.ok) {
+          result = other;
+          break;
+        }
+        // Why an element that knows the text does not take it says more than that none writes it.
+        if (result.reason === "no-block" && other.reason !== "no-block") result = other;
+      }
+    }
     if (result.ok) return true;
     this.mountConfig?.onValueRejected?.({
       view: view.name,
@@ -3167,8 +3189,8 @@ export class MorphicBlocks extends EventTarget {
   /**
    * What a workspace view does with text typed into a field: for the one
    * field of a block that is a whole value (in a slot or loose), read it as a
-   * value for that place, as the view's element writes it. Nothing for any
-   * other field.
+   * value for that place, as the view's element writes it, or else as another
+   * code element does. Nothing for any other field.
    */
   private typedValueTaker(field: Blockly.Field, view: () => { name: string; element: string } | undefined): TypedValueTaker | undefined {
     const block = field.getSourceBlock();
@@ -3178,7 +3200,7 @@ export class MorphicBlocks extends EventTarget {
     if (fields.length !== 1 || block.inputList.some((entry) => entry.connection)) return undefined;
     // The view may be a copy of the program: the program's blocks have the same ids.
     const place = this.valuePlaceOf(block);
-    return place && ((text, check) => this.typeValue(shown, place, text, check));
+    return place && ((text, check) => this.typeValue(shown, place, text, check, true));
   }
 
   /**
