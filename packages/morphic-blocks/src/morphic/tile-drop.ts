@@ -4,8 +4,8 @@ import * as Blockly from "blockly";
  * Tiles dragged to a workspace. The HTML toolbox drags its tiles itself, so
  * Blockly's own drag, which shows where a block would go and connects it
  * when it is let go near a connection, never runs. What it would do is done
- * here: over a workspace the tile becomes the block, the connection in reach
- * is outlined, and the block let go takes that connection.
+ * here: over a workspace the tile becomes the block, its place is shown as
+ * Blockly shows it, and the block let go goes there.
  */
 
 /** A code element a target shows as text, and the font it writes it in. */
@@ -63,11 +63,39 @@ export function nearestConnection(block: Blockly.BlockSvg): SnapCandidate | null
 }
 
 /**
- * Add a block to a workspace at a place (in workspace coordinates) and
- * connect it where a connection is in reach; without one it stays loose at
- * the place. Adding and connecting are one undo step.
+ * A connection a block would take, told by its place in its block: the
+ * connections of a block come in the same order in every copy of the program,
+ * so a place found in one view holds in another.
  */
-export function addBlockAt(workspace: Blockly.WorkspaceSvg, type: string, at: Blockly.utils.Coordinate): Blockly.BlockSvg {
+export interface SnapPlace {
+  /** The block on the workspace. */
+  blockId: string;
+  /** Which of that block's connections. */
+  index: number;
+  /** Which of the new block's connections goes there. */
+  local: number;
+}
+
+/** The connections a place names, when the workspace still allows them. */
+function connectionsAt(block: Blockly.BlockSvg, place: SnapPlace): SnapCandidate | null {
+  const local = block.getConnections_(true)[place.local];
+  const neighbour = (block.workspace.getBlockById(place.blockId) as Blockly.BlockSvg | null)?.getConnections_(true)[place.index];
+  if (!local || !neighbour || !block.workspace.connectionChecker.canConnect(local, neighbour, false)) return null;
+  return { local, neighbour };
+}
+
+/**
+ * Add a block to a workspace at a place (in workspace coordinates) and
+ * connect it: to `shown`, the connection a preview showed as its place, else
+ * to the nearest one in reach; without one it stays loose at the place.
+ * Adding and connecting are one undo step.
+ */
+export function addBlockAt(
+  workspace: Blockly.WorkspaceSvg,
+  type: string,
+  at: Blockly.utils.Coordinate,
+  shown?: SnapPlace,
+): Blockly.BlockSvg {
   const group = Blockly.Events.getGroup();
   if (!group) Blockly.Events.setGroup(true);
   try {
@@ -87,7 +115,7 @@ export function addBlockAt(workspace: Blockly.WorkspaceSvg, type: string, at: Bl
     } finally {
       Reflect.deleteProperty(block, "bumpNeighbours");
     }
-    const snap = nearestConnection(block);
+    const snap = (shown && connectionsAt(block, shown)) ?? nearestConnection(block);
     if (snap) snap.local.connect(snap.neighbour);
     else block.bumpNeighbours();
     return block;
@@ -105,17 +133,41 @@ export function workspacePoint(workspace: Blockly.WorkspaceSvg, clientX: number,
   );
 }
 
+/** The blocks that only show a held tile, with the blocks in their slots. */
+const previewBlocks = new WeakSet<Blockly.Block>();
+
+/**
+ * The state of a workspace without the blocks that only show a held tile:
+ * what a copy of the program is made from.
+ */
+export function saveProgram(workspace: Blockly.Workspace): { [key: string]: unknown } {
+  const state = Blockly.serialization.workspaces.save(workspace) as { blocks?: { blocks?: { id?: string }[] } };
+  const tops = state.blocks?.blocks;
+  if (tops) {
+    state.blocks!.blocks = tops.filter(({ id }) => {
+      const block = id === undefined ? null : workspace.getBlockById(id);
+      return !block || !previewBlocks.has(block);
+    });
+  }
+  return state;
+}
+
 /**
  * What a dragged tile shows over a workspace: its block, drawn as the view
- * draws blocks, under the pointer, and the connection the block would take
- * outlined. The block is no part of the program: it is made with events off,
- * so it is no undo step and no view copies it, and it goes when the tile
- * leaves or is let go.
+ * draws blocks, under the pointer, and where it would go, shown as Blockly
+ * shows it in its own drags: a gray copy at the place while the blocks after
+ * it make room, or, where the block would take a value's place, that value
+ * faded. Nothing of it is part of the program: it is made with events off and
+ * Blockly never moves it, so it is no undo step, no copy or save of the
+ * program has it (`saveProgram`), and it goes when the tile leaves or is let
+ * go.
  */
 export class TileBlockPreview {
   private block: Blockly.BlockSvg | undefined;
   private type = "";
-  private outlined: Blockly.RenderedConnection | undefined;
+  private previewer: Blockly.InsertionMarkerPreviewer | undefined;
+  private shown: SnapCandidate | undefined;
+  private replaced: Blockly.BlockSvg | undefined;
 
   /**
    * @param view The workspace the block is shown in.
@@ -134,33 +186,62 @@ export class TileBlockPreview {
       if (this.block?.isDisposed() || this.type !== type) this.hide();
       if (!this.block) {
         const block = this.make(type, at);
-        // It bumps nothing and nothing bumps it: it is only looked at.
+        // It bumps nothing: it is only looked at.
         block.bumpNeighbours = () => {};
         block.render();
+        // And nothing bumps it. Blockly pushes blocks away from a connection
+        // that comes near, and that push is a change in the program: an undo
+        // step, and a reason for the other views to copy the program with
+        // this block in it. So no connection of it is found, also not the
+        // ones of a slot's default, which Blockly starts to track a moment
+        // after it made the block.
         block.setConnectionTracking(false);
+        for (const part of block.getDescendants(false)) {
+          previewBlocks.add(part);
+          part.setConnectionTracking = () => {};
+        }
         block.getSvgRoot().classList.add("morphic-drag-preview");
         block.getSvgRoot().style.pointerEvents = "none";
         this.view.getLayerManager()?.moveToDragLayer(block);
         this.block = block;
         this.type = type;
+        this.previewer = new Blockly.InsertionMarkerPreviewer(block);
       } else {
         this.block.moveDuringDrag(at);
       }
-      this.outline(nearestConnection(this.block)?.neighbour);
+      this.showPlace(this.placeFor(this.block));
     } finally {
       Blockly.Events.enable();
     }
   }
 
-  /** Take the block and the outline away. */
+  /** The connection shown as the block's place, for the block that is added in its stead. */
+  place(): SnapPlace | undefined {
+    const snap = this.shown;
+    if (!snap || !this.block || this.block.isDisposed()) return undefined;
+    const target = snap.neighbour.getSourceBlock();
+    if (target.isDisposed()) return undefined;
+    const local = this.block.getConnections_(true).indexOf(snap.local);
+    const index = target.getConnections_(true).indexOf(snap.neighbour);
+    return local < 0 || index < 0 ? undefined : { blockId: target.id, index, local };
+  }
+
+  /** Take the block and what shows its place away. */
   hide(): void {
-    this.outline(undefined);
-    const block = this.block;
+    const { block, previewer } = this;
     this.block = undefined;
-    if (!block || block.isDisposed()) return;
+    this.previewer = undefined;
+    this.shown = undefined;
+    this.replaced = undefined;
     Blockly.Events.disable();
     try {
-      block.dispose(false);
+      try {
+        previewer?.dispose();
+      } catch {
+        // A view that took a fresh copy of the program has dropped the blocks
+        // the place was shown on, and with them what there was to take away.
+      }
+      if (block && !block.isDisposed()) block.dispose(false);
     } finally {
       Blockly.Events.enable();
     }
@@ -201,11 +282,48 @@ export class TileBlockPreview {
     return block;
   }
 
-  private outline(connection: Blockly.RenderedConnection | undefined): void {
-    if (connection === this.outlined) return;
-    if (this.outlined && !this.outlined.getSourceBlock().isDisposed()) this.outlined.unhighlight();
-    this.outlined = connection;
-    connection?.highlight();
+  /**
+   * The place to show: the nearest connection, but the one shown stays until
+   * another is clearly nearer, as in a Blockly drag. Showing a place moves
+   * the blocks around it, and without this the place would flicker between two.
+   */
+  private placeFor(block: Blockly.BlockSvg): SnapCandidate | undefined {
+    const next = nearestConnection(block) ?? undefined;
+    const now = this.shown;
+    if (!next || !now || now.neighbour.getSourceBlock().isDisposed()) return next;
+    if (now.local === next.local && now.neighbour === next.neighbour) return now;
+    const stays = now.local.distanceFrom(now.neighbour);
+    if (stays > Blockly.config.snapRadius) return next;
+    return next.local.distanceFrom(next.neighbour) > stays - Blockly.config.currentConnectionPreference ? now : next;
+  }
+
+  private showPlace(snap: SnapCandidate | undefined): void {
+    const previewer = this.previewer;
+    if (!previewer) return;
+    const held = snap?.neighbour.targetBlock() ?? undefined;
+    const before = this.shown;
+    this.shown = snap;
+    if (!snap) {
+      this.replaced = undefined;
+      previewer.hidePreview();
+      return;
+    }
+    const { local, neighbour } = snap;
+    // As Blockly decides in its own drags: a block that goes into a place
+    // another block holds, and cannot keep that block behind itself, takes
+    // its place; anywhere else it is put in between.
+    const goesIn = local.type === Blockly.ConnectionType.OUTPUT_VALUE || local.type === Blockly.ConnectionType.PREVIOUS_STATEMENT;
+    const behind = held && (local.type === Blockly.ConnectionType.OUTPUT_VALUE ? held.outputConnection : held.previousConnection);
+    const replaces =
+      goesIn && held && !held.isInsertionMarker() && !(behind && Blockly.Connection.getConnectionForOrphanedConnection(local.getSourceBlock(), behind));
+    if (replaces) {
+      if (this.replaced === held && before?.neighbour === neighbour) return;
+      this.replaced = held;
+      previewer.previewReplacement(local, neighbour, held);
+    } else {
+      this.replaced = undefined;
+      previewer.previewConnection(local, neighbour);
+    }
   }
 }
 
@@ -231,9 +349,11 @@ export function workspaceDropTarget(
     },
     leave: () => preview.hide(),
     drop: (blockType, x, y) => {
+      // The block goes where the preview showed its place.
+      const shown = preview.place();
       preview.hide();
       const into = program();
-      if (into && open()) addBlockAt(into, blocklyType(blockType), workspacePoint(view, x, y));
+      if (into && open()) addBlockAt(into, blocklyType(blockType), workspacePoint(view, x, y), shown);
     },
   };
 }

@@ -5,8 +5,9 @@ import type { MorphicBlocksFormat } from "../src/morphic/types";
 import { settle } from "./settle";
 
 /**
- * Over a workspace a dragged tile shows as its block, and the connection the
- * block would take is outlined. The block shown is no part of the program.
+ * Over a workspace a dragged tile shows as its block, and where the block
+ * would go is shown as Blockly shows it in its own drags. Nothing of that is
+ * part of the program.
  */
 
 const format: MorphicBlocksFormat = {
@@ -20,6 +21,7 @@ const format: MorphicBlocksFormat = {
       shape: "statement",
     },
     { identifier: "say", elements: { code: "say()" }, shape: "statement" },
+    { identifier: "show", elements: { code: "show %1" }, inputSlots: { "1": { kind: "value", name: "VALUE" } }, shape: "statement" },
     { identifier: "five", elements: { code: "5" }, output: "Number" },
     {
       identifier: "wait",
@@ -106,6 +108,40 @@ describe("a tile dragged over a workspace", () => {
     expect(slot.isHighlighted()).toBe(false);
   });
 
+  test("shows the block's place as Blockly does: a gray copy there, gone once out of reach", async () => {
+    const { repeat, dragTo, slot } = await setUp();
+
+    await dragTo(slot.x + 5, slot.y + 5);
+    expect(repeat.getInputTargetBlock("BODY")?.isInsertionMarker()).toBe(true);
+
+    await dragTo(slot.x + 300, slot.y + 300);
+    expect(repeat.getInputTargetBlock("BODY")).toBeNull();
+  });
+
+  test("fades the value whose place the block would take", async () => {
+    const { workspace, dragTo, shown } = await setUp(undefined, "five");
+    const show = workspace.newBlock("morphic:show") as Blockly.BlockSvg;
+    const held = workspace.newBlock("morphic:five") as Blockly.BlockSvg;
+    for (const block of [show, held]) {
+      block.moveTo(new Blockly.utils.Coordinate(200, 500));
+      block.initSvg();
+      block.render();
+    }
+    show.getInput("VALUE")!.connection!.connect(held.outputConnection!);
+    await settle();
+    const value = show.getInput("VALUE")!.connection! as Blockly.RenderedConnection;
+    const faded = () => held.getSvgRoot().classList.contains("blocklyReplaceable");
+
+    await dragTo(value.x + 5, value.y + 5);
+    expect(faded()).toBe(true);
+    // The value stays where it is until the block is let go.
+    expect(show.getInputTargetBlock("VALUE")).toBe(held);
+    expect(shown()).toHaveLength(2);
+
+    await dragTo(value.x + 300, value.y + 300);
+    expect(faded()).toBe(false);
+  });
+
   test("is no part of the program: no event, no undo step", async () => {
     const { workspace, dragTo, slot } = await setUp();
     const events: string[] = [];
@@ -142,15 +178,39 @@ describe("a tile dragged over a workspace", () => {
     expect(slot.isHighlighted()).toBe(false);
   });
 
-  test("let go, is one block in the connection that was outlined", async () => {
-    const { repeat, dragTo, letGo, shown, slot } = await setUp();
+  test("let go, is one block in the place that was shown", async () => {
+    const { workspace, repeat, dragTo, letGo, shown, slot } = await setUp();
 
     await dragTo(slot.x + 5, slot.y + 5);
     letGo(slot.x + 5, slot.y + 5);
 
     expect(shown()).toHaveLength(1);
+    expect(shown()[0]!.isInsertionMarker()).toBe(false);
     expect(repeat.getInputTargetBlock("BODY")).toBe(shown()[0]);
     expect(slot.isHighlighted()).toBe(false);
+
+    await settle();
+    workspace.undo(false);
+    await settle();
+    expect(shown()).toHaveLength(0);
+  });
+
+  test("goes to the place shown, also when the pointer is let go a little off it", async () => {
+    const { workspace, repeat, dragTo, letGo, shown, slot } = await setUp();
+    const first = workspace.newBlock("morphic:say") as Blockly.BlockSvg;
+    first.initSvg();
+    first.render();
+    slot.connect(first.previousConnection!);
+    await settle();
+    const below = first.nextConnection! as Blockly.RenderedConnection;
+
+    // Shown below the first block; let go nearer to the slot above it.
+    await dragTo(below.x, below.y);
+    letGo(slot.x, slot.y + (below.y - slot.y) / 2 - 1);
+
+    expect(shown()).toHaveLength(2);
+    expect(first.getNextBlock()).toBe(shown().find((block) => block !== first));
+    expect(repeat.getInputTargetBlock("BODY")).toBe(first);
   });
 
   test("shows in an editable added workspace, not in the program", async () => {
@@ -167,6 +227,59 @@ describe("a tile dragged over a workspace", () => {
     expect(shown(mirror)).toHaveLength(1);
     expect(shown()).toHaveLength(0);
     expect(slot.isHighlighted()).toBe(true);
+  });
+
+  test("is not pushed away from the place shown: no event, no undo step", async () => {
+    // The gray copy of this block has an empty slot, beside the default the held block has in its own.
+    const { workspace, repeat, slot, dragTo, shown } = await setUp(undefined, "wait");
+    const events: string[] = [];
+    workspace.addChangeListener((event) => {
+      if (!event.isUiEvent) events.push(event.type);
+    });
+    const steps = workspace.getUndoStack().length;
+
+    await dragTo(slot.x + 5, slot.y + 5);
+    expect(repeat.getInputTargetBlock("BODY")?.isInsertionMarker()).toBe(true);
+    // Blockly tracks the connections of a block it made itself a moment later.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    // Held right beside the gray copy, which has moved the blocks around it.
+    await dragTo(slot.x + 5, slot.y + 5);
+    expect(repeat.getInputTargetBlock("BODY")?.isInsertionMarker()).toBe(true);
+    const held = shown().find((block) => !block.isInsertionMarker())!;
+    const at = held.getRelativeToSurfaceXY();
+    repeat.render();
+    await settle();
+
+    expect(events).toEqual([]);
+    expect(workspace.getUndoStack()).toHaveLength(steps);
+    expect(held.getRelativeToSurfaceXY()).toEqual(at);
+  });
+
+  test("is in no copy of the program another workspace takes", async () => {
+    const { engine, repeat, dragTo, shown } = await setUp();
+    const container = div();
+    await engine.addView({ kind: "workspace", container, element: "code" }).ready;
+    const mirror = Blockly.Workspace.getAll().find((workspace) => (workspace as Blockly.WorkspaceSvg).getInjectionDiv?.().parentElement === container) as Blockly.WorkspaceSvg;
+
+    await dragTo(600, 500);
+    expect(shown()).toHaveLength(1);
+    // The program changes while the tile is held: the other workspace takes a copy.
+    repeat.moveBy(10, 10);
+    await settle();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(mirror.getBlockById(repeat.id)!.getRelativeToSurfaceXY()).toMatchObject(repeat.getRelativeToSurfaceXY());
+    expect(shown(mirror)).toHaveLength(0);
+  });
+
+  test("is not saved with the program", async () => {
+    const { engine, dragTo, shown } = await setUp();
+
+    await dragTo(600, 500);
+    expect(shown()).toHaveLength(1);
+
+    const saved = engine.serializeWorkspace() as { blocks: { blocks: { type: string }[] } };
+    expect(saved.blocks.blocks.map((block) => block.type)).toEqual(["morphic:repeat"]);
   });
 
   test("has its slot defaults in an added workspace too, as the block let go there has", async () => {

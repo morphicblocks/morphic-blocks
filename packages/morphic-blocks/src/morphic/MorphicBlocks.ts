@@ -36,7 +36,7 @@ import { enforceStrictSlots } from "./strict-slots";
 import { parseTextToBlocks, parseValueToBlocks } from "./text-to-blocks";
 import { MorphicStyleManager, type MorphicModeStyle } from "./styles";
 import { toModeClassToken } from "./template";
-import { workspaceDropTarget, type TileDropTarget } from "./tile-drop";
+import { saveProgram, workspaceDropTarget, type TileDropTarget } from "./tile-drop";
 import { MorphicToolboxCanvas } from "./toolbox-canvas";
 import { NUMBER_TEXT, watchTypedValues, type TypedValueTaker } from "./typed-values";
 import { buildToolboxDefinition } from "./toolbox";
@@ -1162,7 +1162,8 @@ export class MorphicBlocks extends EventTarget {
   /** Serialize the workspace to a plain object (Blockly's native format). */
   public serializeWorkspace(): unknown {
     if (!this.workspace) return null;
-    return Blockly.serialization.workspaces.save(this.workspace);
+    // Without the block a held tile shows as: it is no part of the program.
+    return saveProgram(this.workspace);
   }
 
   /** Restore the workspace from a previously serialized state. */
@@ -2727,7 +2728,8 @@ export class MorphicBlocks extends EventTarget {
       const { scrollX, scrollY, scale } = mirror;
       Blockly.Events.disable();
       try {
-        Blockly.serialization.workspaces.load(Blockly.serialization.workspaces.save(main), mirror);
+        // Without the block a held tile shows as: it is no part of the program.
+        Blockly.serialization.workspaces.load(saveProgram(main), mirror);
       } finally {
         Blockly.Events.enable();
       }

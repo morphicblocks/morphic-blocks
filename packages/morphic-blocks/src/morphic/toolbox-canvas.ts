@@ -644,7 +644,10 @@ export class MorphicToolboxCanvas {
         window.removeEventListener("keydown", onKey, true);
         tile.releasePointerCapture?.(down.pointerId);
         cancelAnimationFrame(frame);
-        target?.leave?.();
+        // The target the tile is let go over still shows where the block goes,
+        // and puts it there; it is left after that.
+        const into = drop && ghost ? this.dropTargetAt(x, y) : undefined;
+        if (target !== into) target?.leave?.();
         write(undefined);
         if (!ghost) return;
         ghost.remove();
@@ -658,7 +661,8 @@ export class MorphicToolboxCanvas {
           tile.addEventListener("click", swallow, { capture: true, once: true });
           window.setTimeout(() => tile.removeEventListener("click", swallow, true), 0);
         }
-        if (drop) this.dropTargetAt(x, y)?.drop(blockType, x, y);
+        into?.drop(blockType, x, y);
+        into?.leave?.();
       };
       const end = (e: PointerEvent) => {
         if (e.pointerId === down.pointerId) finish(e.type === "pointerup", e.clientX, e.clientY);
