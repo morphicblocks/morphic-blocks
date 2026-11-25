@@ -105,6 +105,15 @@ describe("a tile dragged over a codespace", () => {
     expect(lines()).toEqual(["say();", "show([VALUE]);", "loop {", "  say();", "}"]);
   });
 
+  test("goes below the last line of a stack when the pointer is below the code", async () => {
+    const { engine, dragOver, lines } = await setUp("say();\nloop {\n  say();\n}");
+    expect(engine.getWorkspace()!.getTopBlocks(false)).toHaveLength(1);
+
+    await dragOver("show", { line: 4, belowLastLine: true });
+
+    expect(lines()).toEqual(["say();", "loop {", "  say();", "}", "show([VALUE]);"]);
+  });
+
   test("indents every line of a text of several lines", async () => {
     const { dragOver, preview } = await setUp("loop {\n  say();\n}");
 

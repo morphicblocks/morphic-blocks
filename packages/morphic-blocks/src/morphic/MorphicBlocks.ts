@@ -2037,7 +2037,10 @@ export class MorphicBlocks extends EventTarget {
     }
 
     if (editor.isBelowLastLine(clientY)) {
-      const lastPos = meta.get(tops[tops.length - 1]!.id);
+      // The last line is the end of the last stack, not of its first block.
+      let tail: Blockly.Block = tops[tops.length - 1]!;
+      while (tail.getNextBlock()) tail = tail.getNextBlock()!;
+      const lastPos = meta.get(tail.id);
       return {
         indicator: { kind: "line", line: lastPos?.endLine ?? lineCount, position: "below" },
         target: { kind: "top", index: tops.length },
