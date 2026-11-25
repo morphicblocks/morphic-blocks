@@ -24,8 +24,11 @@ export interface TileDropTarget {
    * it is.
    */
   preview?: () => "block" | TileTextPreview | undefined;
-  /** The tile is over the target at this point. */
-  over?(x: number, y: number, blockType: string): void;
+  /**
+   * The tile is over the target at this point. `text` is the block as the
+   * target's code element writes it, for a target that shows text.
+   */
+  over?(x: number, y: number, blockType: string, text?: string): void;
   /** The tile left the target or the drag ended. */
   leave?(): void;
   drop(blockType: string, x: number, y: number): void;

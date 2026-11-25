@@ -609,7 +609,7 @@ export class MorphicToolboxCanvas {
           const look = target?.preview?.();
           write(typeof look === "object" ? look : undefined);
           ghost.style.visibility = look === "block" || written ? "hidden" : "";
-          target?.over?.(last.x, last.y, blockType);
+          target?.over?.(last.x, last.y, blockType, written?.holder.textContent ?? undefined);
         });
       };
 

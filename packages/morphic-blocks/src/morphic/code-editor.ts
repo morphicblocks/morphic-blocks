@@ -26,6 +26,17 @@ export type HighlightRange = LineSpan | LineSpan[] | null;
 /** Drop-indicator position relative to a line. */
 export interface DropIndicator { line: number; position: "above" | "below" }
 
+/**
+ * Where the text of a block that is dragged in is shown, as it would stand
+ * after the drop: on a line of its own above or below a line, indented like
+ * `indentLine` (the first line of the block it goes beside); on the empty
+ * line of a body, which holds the body's indentation; or in a value's place.
+ */
+export type DropPreviewPlace =
+  | { kind: "line"; line: number; position: "above" | "below"; indentLine?: number }
+  | { kind: "fill"; line: number }
+  | { kind: "value"; from: number; to: number };
+
 /** Data-transfer key carrying a Blockly block id during a codespace drag. */
 export const BLOCK_ID_DRAG_KEY = "morphic/block-id";
 
@@ -591,6 +602,7 @@ export class MorphicCodeEditor {
   private placeholderEffect?: StateEffectType<MorphicPlaceholderRange[]>;
   private repeatEffect?: StateEffectType<MorphicRepeatRange[]>;
   private dropIndicatorEffect?: StateEffectType<DropIndicator | null>;
+  private dropPreviewEffect?: StateEffectType<{ text: string; place: DropPreviewPlace } | null>;
   private valueSlotHighlightEffect?: StateEffectType<{ from: number; to: number } | null>;
   private hoverHighlightEffect?: StateEffectType<{ from: number; to: number } | null>;
   /** Hands the code view the line ranges of the groups of blocks. */
@@ -846,6 +858,7 @@ export class MorphicCodeEditor {
       ...this.buildDeleteExtensions(cmView, cmState, metadataEffect),
       ...this.buildGripExtensions(cmView, cmState, metadataEffect),
       ...this.buildDropIndicatorExtensions(cmView, cmState),
+      ...this.buildDropPreviewExtensions(cmView, cmState),
       ...this.buildValueSlotHighlightExtensions(cmView, cmState),
       ...this.buildHoverHighlightExtensions(cmView, cmState),
       ...this.buildGroupExtensions(cmView, cmState),
@@ -1167,6 +1180,111 @@ export class MorphicCodeEditor {
   }
 
   /**
+   * The text of a block that is dragged in, shown where it would stand: the
+   * lines after it move down and the rest of a line moves aside, so the view
+   * reads as it would after the drop. It is a widget, not text of the
+   * program, and goes with the next change.
+   */
+  private buildDropPreviewExtensions(
+    cmView: typeof import("@codemirror/view"),
+    cmState: typeof import("@codemirror/state"),
+  ): Extension[] {
+    const setPreview = cmState.StateEffect.define<{ text: string; place: DropPreviewPlace } | null>();
+    this.dropPreviewEffect = setPreview as unknown as StateEffectType<{ text: string; place: DropPreviewPlace } | null>;
+
+    class DropText extends cmView.WidgetType {
+      constructor(readonly text: string, readonly kind: DropPreviewPlace["kind"]) {
+        super();
+      }
+      override eq(other: DropText): boolean {
+        return other.text === this.text && other.kind === this.kind;
+      }
+      override toDOM(view: EditorView): HTMLElement {
+        const el = document.createElement(this.kind === "line" ? "div" : "span");
+        el.className = `morphic-drop-preview morphic-drop-preview-${this.kind}`;
+        el.textContent = this.text;
+        if (this.kind === "line") {
+          // A line of its own starts where the lines of the code start.
+          const line = view.contentDOM.querySelector(".cm-line");
+          if (line) el.style.paddingLeft = getComputedStyle(line).paddingLeft;
+        }
+        return el;
+      }
+      override ignoreEvent(): boolean {
+        return true;
+      }
+    }
+
+    const leading = (text: string) => /^[ \t]*/.exec(text)![0];
+    const indented = (text: string, indent: string, first = indent) =>
+      text.split("\n").map((line, index) => (index === 0 ? first : indent) + line).join("\n");
+
+    const previewField = cmState.StateField.define<import("@codemirror/view").DecorationSet>({
+      create() {
+        return cmView.Decoration.none;
+      },
+      update(decorations, tr) {
+        for (const effect of tr.effects) {
+          if (!effect.is(setPreview)) continue;
+          const shown = effect.value;
+          if (!shown) return cmView.Decoration.none;
+          const doc = tr.state.doc;
+          const lineAt = (number: number) => doc.line(Math.max(1, Math.min(number, doc.lines)));
+          const { text, place } = shown;
+          if (place.kind === "value") {
+            const from = Math.max(0, Math.min(place.from, doc.length));
+            const to = Math.max(from, Math.min(place.to, doc.length));
+            const widget = new DropText(text, "value");
+            return cmView.Decoration.set([
+              from === to
+                ? cmView.Decoration.widget({ widget, side: 1 }).range(from)
+                : cmView.Decoration.replace({ widget }).range(from, to),
+            ]);
+          }
+          if (place.kind === "fill") {
+            // The empty line holds the body's indentation: the first line goes
+            // behind it, every further line gets the same. What a language
+            // writes for a body without blocks (`pass`) gives way.
+            const line = lineAt(place.line);
+            const indent = leading(line.text);
+            const widget = new DropText(indented(text, indent, ""), "fill");
+            const from = line.from + indent.length;
+            return cmView.Decoration.set([
+              from < line.to
+                ? cmView.Decoration.replace({ widget }).range(from, line.to)
+                : cmView.Decoration.widget({ widget, side: 1 }).range(line.to),
+            ]);
+          }
+          const line = lineAt(place.line);
+          const indent = place.indentLine ? leading(lineAt(place.indentLine).text) : "";
+          const above = place.position === "above";
+          const widget = new DropText(indented(text, indent), "line");
+          return cmView.Decoration.set([
+            cmView.Decoration.widget({ widget, block: true, side: above ? -1 : 1 }).range(above ? line.from : line.to),
+          ]);
+        }
+        if (!tr.changes.empty) return cmView.Decoration.none;
+        return decorations;
+      },
+      provide(field) {
+        return cmView.EditorView.decorations.from(field);
+      },
+    });
+
+    const previewTheme = cmView.EditorView.baseTheme({
+      ".morphic-drop-preview": {
+        whiteSpace: "pre",
+        opacity: "0.55",
+        backgroundColor: "rgba(90, 134, 188, 0.18)",
+        borderRadius: "2px",
+      },
+      ".morphic-drop-preview-line": { boxSizing: "border-box" },
+    });
+
+    return [previewField, previewTheme];
+  }
+
+  /**
    * Highlight the char range of the value slot a dragged block would land in.
    * Distinct from `dropIndicator` (a horizontal line above/below a line) so the
    * user can tell at a glance that the drop will be value-typed, not statement.
@@ -1474,6 +1592,18 @@ export class MorphicCodeEditor {
     this.editorView.dispatch({
       effects: this.dropIndicatorEffect.of(null),
     });
+  }
+
+  /** Show the text of a block that is dragged in where it would stand after the drop. */
+  showDropPreview(text: string, place: DropPreviewPlace): void {
+    if (!this.editorView || !this.dropPreviewEffect) return;
+    this.editorView.dispatch({ effects: this.dropPreviewEffect.of({ text, place }) });
+  }
+
+  /** Take the text shown by `showDropPreview()` away. */
+  hideDropPreview(): void {
+    if (!this.editorView || !this.dropPreviewEffect) return;
+    this.editorView.dispatch({ effects: this.dropPreviewEffect.of(null) });
   }
 
   /** Outline the char range of the value slot the drop would land in. */

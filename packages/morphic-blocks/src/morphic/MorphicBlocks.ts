@@ -19,7 +19,7 @@ import {
   restoreFieldValues,
   type MorphicManagedBlock,
 } from "./block-view";
-import { BLOCK_ID_DRAG_KEY, MorphicCodeEditor, getActiveGripDragSourceId, setActiveGripDragSourceId } from "./code-editor";
+import { BLOCK_ID_DRAG_KEY, MorphicCodeEditor, getActiveGripDragSourceId, setActiveGripDragSourceId, type DropPreviewPlace } from "./code-editor";
 import { resolveBlocklyType, toBlocklyType, toCleanId } from "./block-namespace";
 import { declaredNamesAt, keepNamesOf, keepReferencesInStep, parseReferenceTarget } from "./dropdown-fields";
 import { generateJavaScriptFromWorkspace, generateJavaScriptWithMetadataFromWorkspace } from "./codegen";
@@ -1523,15 +1523,66 @@ export class MorphicBlocks extends EventTarget {
       return types.includes(BLOCK_ID_DRAG_KEY);
     };
 
+    type CodespaceDrop = NonNullable<ReturnType<MorphicBlocks["computeCodespaceDrop"]>>;
+    // The drop a tile's text is shown at: the tile let go goes there.
+    let shownDrop: CodespaceDrop | null = null;
+    // What was last asked of `fitFor`, and the answer.
+    let asked: { key: string; fit: CodespaceDrop | null } | undefined;
+
     const hideDrop = () => {
+      shownDrop = null;
+      asked = undefined;
       editor.hideDropIndicator();
       editor.hideValueSlotHighlight();
+      editor.hideDropPreview();
     };
 
-    const showDropAt = (x: number, y: number) => {
-      const drop = this.computeCodespaceDrop(editor, x, y);
+    /**
+     * The drop as it would happen for a block of a tile: a block that is not
+     * there yet is made for the question, off the record, and goes again.
+     */
+    const fitFor = (blockType: string, drop: CodespaceDrop): CodespaceDrop | null => {
+      const key = `${blockType} ${JSON.stringify(drop.target)}`;
+      if (asked?.key === key) return asked.fit && { ...drop, target: asked.fit.target };
+      let fit: CodespaceDrop | null = null;
+      Blockly.Events.disable();
+      try {
+        const probe = workspace.newBlock(resolveBlocklyType(blockType, this.definitions)) as Blockly.BlockSvg;
+        try {
+          fit = this.fitOrLoose(workspace, probe, drop);
+        } finally {
+          probe.dispose(false);
+        }
+      } finally {
+        Blockly.Events.enable();
+      }
+      asked = { key, fit };
+      return fit;
+    };
+
+    /**
+     * Show where a drop at a point would go: for a tile, whose text is known,
+     * the text itself where it would stand, and nothing where the block
+     * would not go; else a line or an outline.
+     */
+    const showDropAt = (x: number, y: number, tile?: { blockType: string; text: string }) => {
+      // The text shown moves the code around it. The point is read in the
+      // code as it is, without that text: else the place would change under
+      // a pointer that stays where it is, and the drop would go elsewhere.
+      if (shownDrop) editor.hideDropPreview();
+      const aimed = this.computeCodespaceDrop(editor, x, y);
+      const drop = aimed && tile ? fitFor(tile.blockType, aimed) : aimed;
       if (!drop) {
+        const kept = asked;
         hideDrop();
+        asked = kept;
+        return;
+      }
+      if (tile) {
+        shownDrop = drop;
+        editor.hideDropIndicator();
+        editor.hideValueSlotHighlight();
+        editor.showDropPreview(tile.text, this.dropPreviewPlace(editor, drop));
         return;
       }
       if (drop.indicator.kind === "line") {
@@ -1563,8 +1614,11 @@ export class MorphicBlocks extends EventTarget {
 
     /** Drop a new block from a tile, or move the block with `sourceId`. */
     const dropAt = (x: number, y: number, blockType?: string, sourceId?: string) => {
+      // A tile goes where its text was shown; the code has to be back in its
+      // place before a point of the page is read as a place in it.
+      const shown = blockType ? shownDrop : null;
       hideDrop();
-      const aimed = this.computeCodespaceDrop(editor, x, y);
+      const aimed = shown ?? this.computeCodespaceDrop(editor, x, y);
       if (!aimed) return;
 
       let block: Blockly.BlockSvg | null = null;
@@ -1781,7 +1835,7 @@ export class MorphicBlocks extends EventTarget {
         element: element(),
         font: getComputedStyle(container.querySelector(".cm-content") ?? container).font || undefined,
       }),
-      over: showDropAt,
+      over: (x, y, blockType, text) => showDropAt(x, y, text === undefined ? undefined : { blockType, text }),
       leave: hideDrop,
       drop: (blockType, x, y) => dropAt(x, y, blockType),
     };
@@ -1807,6 +1861,31 @@ export class MorphicBlocks extends EventTarget {
       window.removeEventListener("mousemove", onRightMove);
       window.removeEventListener("mouseup", onRightUp);
     };
+  }
+
+  /**
+   * Where the text of a block shows for a drop in a codespace: in the value's
+   * place, on the empty line of a body, or on a line of its own, indented
+   * like the block it goes beside.
+   */
+  private dropPreviewPlace(
+    editor: MorphicCodeEditor,
+    drop: NonNullable<ReturnType<MorphicBlocks["computeCodespaceDrop"]>>,
+  ): DropPreviewPlace {
+    const { indicator, target } = drop;
+    if (indicator.kind === "value-slot") return { kind: "value", from: indicator.from, to: indicator.to };
+    if (target.kind === "into-slot") {
+      const parent = this.workspace?.getBlockById(target.parentBlockId);
+      let last = parent?.getInputTargetBlock(target.inputName) ?? null;
+      // An empty body is a line of its own that holds the body's indentation.
+      if (!last) return { kind: "fill", line: indicator.line };
+      while (last.getNextBlock()) last = last.getNextBlock()!;
+      return { ...indicator, indentLine: editor.metadata.get(last.id)?.startLine };
+    }
+    if (target.kind === "statement") {
+      return { ...indicator, indentLine: editor.metadata.get(target.targetBlockId)?.startLine };
+    }
+    return indicator;
   }
 
   /** Innermost (smallest-range) block in metadata whose char range contains `charOffset`. */
