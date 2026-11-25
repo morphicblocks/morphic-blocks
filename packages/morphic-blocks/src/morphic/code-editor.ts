@@ -372,9 +372,9 @@ export class MorphicCodeEditor {
    * `coordsAtPos`. Closed on Enter/blur (apply), Escape (cancel), or doc
    * change / scroll.
    *
-   * A slot's whole value (a number, a name) and an empty slot are typed as
-   * text: any value the view's language writes, `x + 1` as well as `42`. A
-   * value that is not taken stays in the input, marked with
+   * A whole value (a number, a name) and an empty slot are typed as text:
+   * any value the view's language writes, `x + 1` as well as `42`. A value
+   * that is not taken stays in the input, marked with
    * `morphic-value-rejected`, until it is changed or Escape closes it.
    */
   private openPlaceholderEditor(range: MorphicPlaceholderRange): void {

@@ -891,8 +891,9 @@ export interface MorphicPlaceholderEditTarget {
   /** Dropdown options as `[label, value]` pairs (only when `fieldType === "dropdown"`). */
   options?: [string, string][];
   /**
-   * Set when the field is a whole value in a slot (a number, a name): its
-   * editor takes any value written as text, which then replaces the block.
+   * Set when the field's block is a whole value (a number, a name), in a
+   * slot or loose: its editor takes any value written as text, which then
+   * replaces the block.
    */
   value?: boolean;
 }

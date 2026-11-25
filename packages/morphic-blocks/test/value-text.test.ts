@@ -229,3 +229,52 @@ describe("a typed value that is refused", () => {
     expect(() => type("1", "NOPE")).toThrow('no value slot "NOPE"');
   });
 });
+
+describe("a value typed in place of a value block", () => {
+  test("takes the place of a block in a slot, without naming the slot", async () => {
+    const { engine, first, script } = await setUp();
+    const held = first("print").getInputTargetBlock("VALUE")!;
+
+    expect(engine.loadValueText("x + 1", { element: "script", block: held })).toMatchObject({ ok: true });
+
+    expect(script()).toContain("print(x + 1);");
+  });
+
+  test("takes the place of a loose value, where it lay, as one undo step", async () => {
+    const { engine, workspace, script } = await setUp("let x = 1;\n7");
+    const loose = workspace.getBlocksByType("morphic:number", false).find((block) => !block.getParent())!;
+    loose.moveBy(300, 200);
+    await settle();
+    const at = loose.getRelativeToSurfaceXY();
+
+    expect(engine.loadValueText("x * 2", { element: "script", block: loose })).toMatchObject({ ok: true });
+    await settle();
+
+    const made = workspace.getBlocksByType("morphic:math", false)[0]!;
+    expect(made.getParent()).toBeNull();
+    expect(made.getRelativeToSurfaceXY()).toMatchObject({ x: at.x, y: at.y });
+    expect(loose.isDisposed()).toBe(true);
+    expect(script()).toBe("let x = 1;\nx * 2");
+
+    workspace.undo(false);
+    await settle();
+    expect(script()).toBe("let x = 1;\n7");
+  });
+
+  test("a loose value has no slot that refuses, and knows no name of a scope", async () => {
+    const { engine, workspace } = await setUp("function f(k) {\n  print(0);\n}\n7");
+    const loose = () => workspace.getTopBlocks(false).find((block) => block.outputConnection)!;
+
+    expect(engine.loadValueText("k + 1", { element: "script", block: loose() })).toMatchObject({ ok: false, reason: "unknown-name", name: "k" });
+    expect(loose().type).toBe("morphic:number");
+
+    expect(engine.loadValueText('"Oslo"', { element: "script", block: loose() })).toMatchObject({ ok: true });
+    expect(loose().type).toBe("morphic:text");
+  });
+
+  test("throws for a block that is no value", async () => {
+    const { engine, first } = await setUp();
+
+    expect(() => engine.loadValueText("1", { element: "script", block: first("print") })).toThrow("must be a value");
+  });
+});

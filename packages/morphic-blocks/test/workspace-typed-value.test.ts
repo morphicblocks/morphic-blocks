@@ -132,6 +132,17 @@ describe("a value typed into a number on a block", () => {
     expect(script()).toBe("let x = 1;\nprint(true);");
   });
 
+  test("a loose number takes a value in its place", async () => {
+    const { workspace, edit, type, press, script } = await setUp("let x = 1;\n7");
+    const loose = workspace.getBlocksByType("morphic:number", false).find((block) => !block.getParent())!;
+
+    const input = edit(loose);
+    type(input, "x + 1");
+    await press(input, "Enter");
+
+    expect(script()).toBe("let x = 1;\nx + 1");
+  });
+
   test("Blockly's own number block takes values too", async () => {
     const { workspace, edit, type, press, script } = await setUp("let x = 1;");
     const wait = workspace.newBlock("morphic:wait") as Blockly.BlockSvg;

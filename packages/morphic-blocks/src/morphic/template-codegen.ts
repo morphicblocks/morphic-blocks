@@ -308,8 +308,8 @@ function renderBlock(
       endChar,
       atomic: !!atomicEdit,
     });
-    // In a slot it is the slot's whole value, and is edited as that value.
-    recordPlaceholder(state, before, "set", block.outputConnection?.targetConnection ? asValue(atomicEdit) : (atomicEdit ?? undefined));
+    // A value block is a whole value, in a slot or loose, and is edited as that value.
+    recordPlaceholder(state, before, "set", block.outputConnection ? asValue(atomicEdit) : (atomicEdit ?? undefined));
     return;
   }
 
@@ -344,8 +344,8 @@ function renderBlock(
       // A text between quote marks keeps them apart from its own: `"say \"hi\""`.
       const quote = isTypedText(field) ? quoteAround(textOf(tokens[tokenIndex - 1]), textOf(tokens[tokenIndex + 1])) : null;
       appendText(state, quote ? escapeQuoted(shown, quote) : shown);
-      // The one field of a block that is a slot's whole value is edited as that value.
-      const wholeValue = !!block.outputConnection?.targetConnection && detectAtomicEdit(block) !== null;
+      // The one field of a block that is a whole value, in a slot or loose, is edited as that value.
+      const wholeValue = !!block.outputConnection && detectAtomicEdit(block) !== null;
       const fieldEdit = withTextLabels(fieldEditTarget(block, field, token.name), block, ctx);
       const editTarget = wholeValue ? asValue(fieldEdit) : fieldEdit;
       if (editTarget) {
@@ -667,7 +667,7 @@ function resolveStringQuote(
   return (elementEntry as MorphicElementTypeWithCode).stringQuote;
 }
 
-/** The edit of a block that is a slot's whole value: its editor takes any value as text. */
+/** The edit of a block that is a whole value: its editor takes any value as text. */
 function asValue(edit: MorphicPlaceholderEditTarget | null): MorphicPlaceholderEditTarget | undefined {
   return edit ? { ...edit, value: true } : undefined;
 }

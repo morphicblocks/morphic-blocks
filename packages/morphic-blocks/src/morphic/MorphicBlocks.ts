@@ -1361,10 +1361,14 @@ export class MorphicBlocks extends EventTarget {
    * brings that back. When no block writes the text, a name in it is declared
    * nowhere the slot can see, or the slot does not take the value, nothing
    * changes and the result says which.
+   *
+   * Without `slot`, `block` is a value itself and the text takes its place:
+   * in the slot it sits in, or, when it lies loose, where it lies (no slot
+   * decides then what fits, and a name counts where nothing surrounds it).
    */
   public loadValueText(
     text: string,
-    options: { element: string; block: Blockly.Block | string; slot: string },
+    options: { element: string; block: Blockly.Block | string; slot?: string },
   ): MorphicValueLoadResult {
     return this.readValueText(text, options, false);
   }
@@ -1372,7 +1376,7 @@ export class MorphicBlocks extends EventTarget {
   /** `loadValueText()`, or with `check` only its answer: nothing changes then. */
   private readValueText(
     text: string,
-    options: { element: string; block: Blockly.Block | string; slot: string },
+    options: { element: string; block: Blockly.Block | string; slot?: string },
     check: boolean,
   ): MorphicValueLoadResult {
     if (!this.workspace || !this.mountConfig) {
@@ -1381,19 +1385,29 @@ export class MorphicBlocks extends EventTarget {
     this.checkViewElement("loadValueText", options.element);
     const workspace = this.workspace;
     // A block of a view that copies the program stands for the program's own.
-    const block = workspace.getBlockById(typeof options.block === "string" ? options.block : options.block.id);
-    const connection = block?.getInput(options.slot)?.connection;
-    if (!block || !connection || connection.type !== Blockly.ConnectionType.INPUT_VALUE) {
-      throw new Error(`loadValueText: the block has no value slot "${options.slot}".`);
+    const named = workspace.getBlockById(typeof options.block === "string" ? options.block : options.block.id);
+    // The slot that takes the value. A loose value has none: it is its own place.
+    let connection: Blockly.Connection | null;
+    if (options.slot === undefined) {
+      if (!named?.outputConnection) throw new Error("loadValueText: without a slot, the block must be a value.");
+      connection = named.outputConnection.targetConnection;
+    } else {
+      connection = named?.getInput(options.slot)?.connection ?? null;
+      if (!connection || connection.type !== Blockly.ConnectionType.INPUT_VALUE) {
+        throw new Error(`loadValueText: the block has no value slot "${options.slot}".`);
+      }
     }
+    const loose = connection ? undefined : named!;
+    const parent = connection?.getSourceBlock();
+    const slotName = connection?.getParentInput()?.name;
 
-    const definition = this.definitions.get(toCleanId(block.type));
+    const definition = parent && this.definitions.get(toCleanId(parent.type));
     const read = parseValueToBlocks(text, options.element, this.definitions, this.mountConfig.code?.[options.element], {
-      slot: definition ? slotOfInput(definition, options.slot) : undefined,
+      slot: definition && slotName ? slotOfInput(definition, slotName) : undefined,
       names: this.declaredNameKeys(),
     });
     if (!read.ok) return read;
-    const unknown = this.unknownNameIn(read.block, block);
+    const unknown = this.unknownNameIn(read.block, parent ?? loose!);
     if (unknown !== undefined) {
       return { ok: false, reason: "unknown-name", name: unknown, message: `"${unknown}" is not declared here.` };
     }
@@ -1403,13 +1417,19 @@ export class MorphicBlocks extends EventTarget {
     Blockly.Events.disable();
     try {
       made = Blockly.serialization.blocks.append(read.block, workspace);
-      if (!made.outputConnection || !workspace.connectionChecker.canConnect(connection, made.outputConnection, false)) {
+      if (!made.outputConnection || (connection && !workspace.connectionChecker.canConnect(connection, made.outputConnection, false))) {
         made.dispose(false);
         return { ok: false, reason: "wrong-slot", message: `This slot does not take ${text.trim()}.` };
       }
       if (check) {
         made.dispose(false);
         return { ok: true, blocks: read.blocks };
+      }
+      if (loose) {
+        // It lies where the value it replaces lay.
+        const to = loose.getRelativeToSurfaceXY();
+        const from = made.getRelativeToSurfaceXY();
+        made.moveBy(to.x - from.x, to.y - from.y);
       }
     } finally {
       Blockly.Events.enable();
@@ -1421,10 +1441,14 @@ export class MorphicBlocks extends EventTarget {
     keepNamesOf(Blockly.Events.getGroup());
     try {
       Blockly.Events.fire(new (Blockly.Events.get(Blockly.Events.BLOCK_CREATE))(made));
-      // The value the slot held gives way; a default comes back by itself when the new one leaves.
-      const held = connection.targetBlock();
-      if (held && !held.isShadow()) held.dispose(false);
-      connection.connect(made.outputConnection!);
+      if (connection) {
+        // The value the slot held gives way; a default comes back by itself when the new one leaves.
+        const held = connection.targetBlock();
+        if (held && !held.isShadow()) held.dispose(false);
+        connection.connect(made.outputConnection!);
+      } else {
+        loose!.dispose(false);
+      }
     } finally {
       if (!group) Blockly.Events.setGroup(false);
     }
@@ -2695,7 +2719,7 @@ export class MorphicBlocks extends EventTarget {
               onPlaceholderApply: (edit: MorphicPlaceholderEditTarget, value: string) =>
                 this.applyPlaceholderEdit(edit, value, view),
               onValueApply: (slot: { parentBlockId: string; inputName: string }, text: string) =>
-                this.typeValue(view, slot.parentBlockId, slot.inputName, text),
+                this.typeValue(view, { block: slot.parentBlockId, slot: slot.inputName }, text),
               onRepeat: (blockId: string, slotName: string, delta: number) => {
                 const block = this.workspace?.getBlockById(blockId);
                 if (block) this.changeRepeat(block, slotName, delta);
@@ -3048,16 +3072,15 @@ export class MorphicBlocks extends EventTarget {
     let block = this.workspace.getBlockById(edit.blockId);
     if (!block) return true;
 
-    // A slot's whole value is typed as text. What still fits its field (a
-    // number, one of a name's choices) changes the field; anything else is
-    // read as a value and takes the block's place in the slot.
+    // A whole value is typed as text. What still fits its field (a number,
+    // one of a name's choices) changes the field; anything else is read as a
+    // value and takes the block's place.
     if (edit.value && view && edit.fieldType !== "text") {
       const typed = newValue.trim();
       const choice = edit.options?.find(([label]) => label === typed) ?? edit.options?.find(([, value]) => value === typed);
       const fits = edit.fieldType === "number" ? NUMBER_TEXT.test(typed) : choice !== undefined;
-      const slot = block.outputConnection?.targetConnection;
-      const input = slot?.getParentInput();
-      if (!fits && slot && input) return this.typeValue(view, slot.getSourceBlock().id, input.name, newValue);
+      const place = fits ? undefined : this.valuePlaceOf(block);
+      if (place) return this.typeValue(view, place, newValue);
       newValue = choice ? choice[1] : typed;
     }
 
@@ -3110,14 +3133,26 @@ export class MorphicBlocks extends EventTarget {
   }
 
   /**
-   * Read a value typed in a view into a slot, as the view's element writes
-   * it. A value that is not taken changes nothing and goes to the app's
-   * `onValueRejected`; `false` then.
+   * Where a value typed over a value block goes: the slot the block sits in,
+   * or, for a block that lies loose, the block's own place.
    */
-  private typeValue(view: { name: string; element: string }, blockId: string, slot: string, text: string, check = false): boolean {
+  private valuePlaceOf(block: Blockly.Block): { block: string; slot?: string } | undefined {
+    const slot = block.outputConnection?.targetConnection;
+    const input = slot?.getParentInput();
+    if (slot && input) return { block: slot.getSourceBlock().id, slot: input.name };
+    return block.outputConnection ? { block: block.id } : undefined;
+  }
+
+  /**
+   * Read a value typed in a view into its place (a slot, or where a loose
+   * value lies), as the view's element writes it. A value that is not taken
+   * changes nothing and goes to the app's `onValueRejected`; `false` then.
+   */
+  private typeValue(view: { name: string; element: string }, place: { block: string; slot?: string }, text: string, check = false): boolean {
     // The block may have gone while the input was open: nothing to do then.
-    if (!this.workspace?.getBlockById(blockId)?.getInput(slot)) return true;
-    const result = this.readValueText(text, { element: view.element, block: blockId, slot }, check);
+    const block = this.workspace?.getBlockById(place.block);
+    if (!block || (place.slot === undefined ? !block.outputConnection : !block.getInput(place.slot))) return true;
+    const result = this.readValueText(text, { element: view.element, ...place }, check);
     if (result.ok) return true;
     this.mountConfig?.onValueRejected?.({
       view: view.name,
@@ -3131,20 +3166,19 @@ export class MorphicBlocks extends EventTarget {
 
   /**
    * What a workspace view does with text typed into a field: for the one
-   * field of a block that is a slot's whole value, read it as a value for
-   * that slot, as the view's element writes it. Nothing for any other field.
+   * field of a block that is a whole value (in a slot or loose), read it as a
+   * value for that place, as the view's element writes it. Nothing for any
+   * other field.
    */
   private typedValueTaker(field: Blockly.Field, view: () => { name: string; element: string } | undefined): TypedValueTaker | undefined {
     const block = field.getSourceBlock();
-    const slot = block?.outputConnection?.targetConnection;
-    const input = slot?.getParentInput();
     const shown = view();
-    if (!block || !slot || !input || !shown) return undefined;
+    if (!block || !shown) return undefined;
     const fields = block.inputList.flatMap((entry) => entry.fieldRow).filter((entry) => entry.name);
     if (fields.length !== 1 || block.inputList.some((entry) => entry.connection)) return undefined;
-    // The view may be a copy of the program: the program's block has the same id.
-    const parentId = slot.getSourceBlock().id;
-    return (text, check) => this.typeValue(shown, parentId, input.name, text, check);
+    // The view may be a copy of the program: the program's blocks have the same ids.
+    const place = this.valuePlaceOf(block);
+    return place && ((text, check) => this.typeValue(shown, place, text, check));
   }
 
   /**

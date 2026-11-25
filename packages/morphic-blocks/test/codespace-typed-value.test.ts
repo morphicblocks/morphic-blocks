@@ -251,3 +251,24 @@ describe("a typed value that is not taken", () => {
     expect(codespaceContainer.querySelector("input")).toBeNull();
   });
 });
+
+describe("a loose value in an editable codespace", () => {
+  test("takes a typed value in its place", async () => {
+    const { open, enter, script } = await setUp("let x = 1;\n7");
+
+    await enter(await open("7"), "x + 1");
+
+    expect(script()).toBe("let x = 1;\nx + 1");
+  });
+
+  test("a loose name is typed too, with the declared names as choices", async () => {
+    const { open, enter, script } = await setUp("let x = 1;\nx");
+
+    const input = await open("x");
+    expect(input.type).toBe("text");
+    expect(input.getAttribute("list")).not.toBeNull();
+    await enter(input, "x * 2");
+
+    expect(script()).toBe("let x = 1;\nx * 2");
+  });
+});
