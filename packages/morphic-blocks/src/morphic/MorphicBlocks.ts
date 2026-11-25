@@ -1056,6 +1056,7 @@ export class MorphicBlocks extends EventTarget {
       lineButtons: options?.lineButtons !== false,
       keys: options?.keys !== false,
       toolbarButton: options?.toolbarButton !== false,
+      values: options?.values !== false,
     };
   }
 
@@ -2720,6 +2721,9 @@ export class MorphicBlocks extends EventTarget {
                 this.applyPlaceholderEdit(edit, value, view),
               onValueApply: (slot: { parentBlockId: string; inputName: string }, text: string) =>
                 this.typeValue(view, { block: slot.parentBlockId, slot: slot.inputName }, text),
+              ...(options.delete?.values !== false
+                ? { onValueRemove: (edit: MorphicPlaceholderEditTarget) => this.removeValue(edit) }
+                : {}),
               onRepeat: (blockId: string, slotName: string, delta: number) => {
                 const block = this.workspace?.getBlockById(blockId);
                 if (block) this.changeRepeat(block, slotName, delta);
@@ -3141,6 +3145,25 @@ export class MorphicBlocks extends EventTarget {
     const input = slot?.getParentInput();
     if (slot && input) return { block: slot.getSourceBlock().id, slot: input.name };
     return block.outputConnection ? { block: block.id } : undefined;
+  }
+
+  /**
+   * Take the value an input in a codespace stands for away, as dragging it
+   * out of its slot does on blocks: the slot is empty again, or shows its own
+   * default. `false` when there is nothing to take away (a slot's default is
+   * no value of the program).
+   */
+  private removeValue(edit: MorphicPlaceholderEditTarget): boolean {
+    const block = this.workspace?.getBlockById(edit.blockId);
+    if (!block?.outputConnection || block.isShadow() || !block.isDeletable()) return false;
+    const group = Blockly.Events.getGroup();
+    if (!group) Blockly.Events.setGroup(true);
+    try {
+      block.dispose(false);
+    } finally {
+      if (!group) Blockly.Events.setGroup(false);
+    }
+    return true;
   }
 
   /**

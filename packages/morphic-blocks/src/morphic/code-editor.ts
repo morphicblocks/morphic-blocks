@@ -376,6 +376,10 @@ export class MorphicCodeEditor {
    * any value the view's language writes, `x + 1` as well as `42`. A value
    * that is not taken stays in the input, marked with
    * `morphic-value-rejected`, until it is changed or Escape closes it.
+   *
+   * An emptied input follows the blocks: Enter leaves a text empty, makes a
+   * number 0, and leaves a name as it was. Taking the value away is a second
+   * step, Backspace in the already empty input.
    */
   private openPlaceholderEditor(range: MorphicPlaceholderRange): void {
     if (!this.editorView) return;
@@ -485,7 +489,10 @@ export class MorphicCodeEditor {
     // A value that was refused is said once; the text stays as it is.
     let refused: string | undefined;
     let applying = false;
+    let removing = false;
     const apply = (): void => {
+      // Taking the value away redraws the text, which closes this editor and asks.
+      if (removing) return;
       const newValue = inputEl.value;
       if (!typed) {
         this.closePlaceholderEditor();
@@ -494,9 +501,11 @@ export class MorphicCodeEditor {
       }
       // Taking the value redraws the text, which closes this editor and asks again.
       if (applying || newValue === refused) return;
-      // Nothing typed, or nothing changed: there is nothing to read.
+      // Nothing typed, or nothing changed: there is nothing to read. A number
+      // left empty is 0, as in a number field on a block.
       if (newValue.trim() === "" || (edit && newValue === currentText)) {
         this.closePlaceholderEditor();
+        if (edit?.fieldType === "number" && newValue.trim() === "") onApply!(edit, "0");
         return;
       }
       applying = true;
@@ -524,6 +533,14 @@ export class MorphicCodeEditor {
       const key = (e as KeyboardEvent).key;
       if (key === "Enter") { e.preventDefault(); apply(); }
       else if (key === "Escape") { e.preventDefault(); cancel(); }
+      else if (key === "Backspace" && inputEl.value === "" && edit?.value && this.options.onValueRemove) {
+        // The input was empty already: this takes the value itself away.
+        e.preventDefault();
+        removing = true;
+        const removed = this.options.onValueRemove(edit);
+        removing = false;
+        if (removed !== false) this.closePlaceholderEditor();
+      }
     });
     // Don't let clicks on the input bubble into CodeMirror's pointer handling
     // — otherwise CodeMirror would try to position its cursor in the doc and

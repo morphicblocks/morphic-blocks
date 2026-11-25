@@ -1016,6 +1016,8 @@ export interface MorphicCodespaceDeleteOptions {
   keys?: boolean;
   /** The toolbar button that deletes the blocks of the selected lines. */
   toolbarButton?: boolean;
+  /** Backspace in the emptied input of a value: the value leaves its slot, as when it is dragged out on blocks. */
+  values?: boolean;
 }
 
 /** A view added with `engine.addView()`. */
@@ -1107,6 +1109,11 @@ export interface MorphicCodeEditorOptions {
   onPlaceholderApply?: (edit: MorphicPlaceholderEditTarget, newValue: string) => boolean | void;
   /** A value typed into an empty slot; `false` when it was not taken. */
   onValueApply?: (slot: { parentBlockId: string; inputName: string }, text: string) => boolean;
+  /**
+   * Backspace in the already empty input of a whole value: take the value
+   * away. `false` when there was nothing to take away; the input then stays.
+   */
+  onValueRemove?: (edit: MorphicPlaceholderEditTarget) => boolean | void;
   /**
    * Called when a plus or minus button of a repeating slot is pressed, with
    * the block, the slot's name and +1 or -1. When set, the editor shows the

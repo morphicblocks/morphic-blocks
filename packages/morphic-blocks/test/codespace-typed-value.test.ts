@@ -32,6 +32,12 @@ const format: MorphicBlocksFormat = {
       shape: "statement",
     },
     {
+      identifier: "pause",
+      elements: { script: "pause(%1);" },
+      inputSlots: { "1": { kind: "value", name: "SECONDS", default: { shadow: "math_number", fieldValues: { NUM: "3" } } } },
+      shape: "statement",
+    },
+    {
       identifier: "math",
       elements: { script: "%1 %OP %2" },
       fields: { OP: { type: "dropdown", options: ["+", "-", "*", "/"] } },
@@ -55,9 +61,9 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-async function setUp(program: string) {
+async function setUp(program: string, views?: MorphicBlocksFormat["views"]) {
   const rejected: MorphicRejectedValue[] = [];
-  const engine = new MorphicBlocks(format, {});
+  const engine = new MorphicBlocks({ ...format, ...(views ? { views } : {}) }, {});
   engines.push(engine);
   const codespaceContainer = div();
   await engine.mount({ workspaceContainer: div(), codespaceContainer, onValueRejected: (value) => rejected.push(value) });
@@ -270,5 +276,88 @@ describe("a loose value in an editable codespace", () => {
     await enter(input, "x * 2");
 
     expect(script()).toBe("let x = 1;\nx * 2");
+  });
+});
+
+describe("an emptied input", () => {
+  const empty = (input: HTMLInputElement) => {
+    input.value = "";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  };
+  const backspace = async (input: HTMLInputElement) => {
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Backspace", bubbles: true, cancelable: true }));
+    await settle();
+  };
+  const held = (engine: MorphicBlocks, type: string, slot: string) =>
+    engine.getWorkspace()!.getBlocksByType(`morphic:${type}`, false).at(-1)!.getInputTargetBlock(slot);
+
+  test("with Enter is as on blocks: a text is empty, a number 0, a name what it was", async () => {
+    const { open, enter, script } = await setUp('let x = 1;\nprint("Oslo");\nprint(7);\nprint(x);');
+
+    await enter(await open('"Oslo"'), "");
+    expect(script()).toContain('print("");');
+
+    await enter(await open("7"), "");
+    expect(script()).toContain("print(0);");
+
+    await enter(await open("x"), "");
+    expect(script()).toContain("print(x);");
+  });
+
+  test("with Backspace again, the value leaves its slot, and one undo brings it back", async () => {
+    const { engine, codespaceContainer, open, script } = await setUp("print(7);");
+
+    const input = await open("7");
+    empty(input);
+    await backspace(input);
+
+    expect(held(engine, "print", "VALUE")).toBeNull();
+    expect(codespaceContainer.querySelector("input")).toBeNull();
+
+    engine.getWorkspace()!.undo(false);
+    await settle();
+    expect(script()).toBe("print(7);");
+  });
+
+  test("a text leaves its slot the same way, quote marks included", async () => {
+    const { engine, open } = await setUp('print("Oslo");');
+
+    const input = await open('"Oslo"');
+    // Text is still in the input: Backspace is for the text.
+    await backspace(input);
+    expect(held(engine, "print", "VALUE")?.type).toBe("morphic:text");
+
+    empty(input);
+    await backspace(input);
+    expect(held(engine, "print", "VALUE")).toBeNull();
+  });
+
+  test("the slot's own default comes back, and is nothing to take away", async () => {
+    const { engine, codespaceContainer, open, script } = await setUp("let x = 1;\npause(x);");
+
+    const input = await open("x");
+    empty(input);
+    await backspace(input);
+    expect(script()).toContain("pause(3);");
+
+    const again = await open("3");
+    empty(again);
+    await backspace(again);
+    expect(held(engine, "pause", "SECONDS")?.isShadow()).toBe(true);
+    expect(codespaceContainer.querySelector("input")).toBe(again);
+  });
+
+  test("stays when the view turns that off", async () => {
+    const { engine, open } = await setUp("print(7);", {
+      workspace: "workspace",
+      codespace: { kind: "codespace", delete: { values: false } },
+    });
+    expect(engine.getDeleteOptions("codespace").values).toBe(false);
+
+    const input = await open("7");
+    empty(input);
+    await backspace(input);
+
+    expect(held(engine, "print", "VALUE")?.type).toBe("morphic:number");
   });
 });
