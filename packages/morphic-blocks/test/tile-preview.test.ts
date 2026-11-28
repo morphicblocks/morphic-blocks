@@ -299,6 +299,64 @@ describe("a tile dragged over a workspace", () => {
   });
 });
 
+describe("the block of a dragged tile", () => {
+  /** A browser that shows popovers on top of the page. */
+  const onTop = async (run: () => Promise<void>) => {
+    const proto = HTMLElement.prototype as unknown as { showPopover?: () => void };
+    proto.showPopover = () => {};
+    try {
+      await run();
+    } finally {
+      delete proto.showPopover;
+    }
+  };
+
+  test("is shown on top of the page, as a copy of its drawing in a layer inside the workspace", () =>
+    onTop(async () => {
+      const { workspace, dragTo, shown } = await setUp();
+
+      await dragTo(600, 500);
+
+      const layer = workspace.getInjectionDiv().querySelector<HTMLElement>(".morphic-drag-layer")!;
+      expect(layer.getAttribute("popover")).toBe("manual");
+      const copy = layer.querySelector<SVGElement>(".morphic-drag-preview")!;
+      expect(copy.style.visibility).toBe("");
+      expect(copy.getAttribute("transform")).toBe(shown()[0]!.getSvgRoot().getAttribute("transform"));
+      // The block itself stays in the workspace, where Blockly needs it, unseen.
+      expect(shown()[0]!.getSvgRoot().style.visibility).toBe("hidden");
+      expect(layer.contains(shown()[0]!.getSvgRoot())).toBe(false);
+      // Only the block answers to its id.
+      expect(layer.querySelector("[data-id]")).toBeNull();
+    }));
+
+  test("the copy follows the block, and goes with it", () =>
+    onTop(async () => {
+      const { workspace, toolboxContainer, dragTo, shown } = await setUp();
+      const copy = () => workspace.getInjectionDiv().querySelector<SVGElement>(".morphic-drag-layer .morphic-drag-preview");
+
+      await dragTo(600, 500);
+      await dragTo(640, 520);
+      expect(copy()!.getAttribute("transform")).toBe(shown()[0]!.getSvgRoot().getAttribute("transform"));
+
+      // Drawn again, it is copied again.
+      shown()[0]!.getSvgRoot().classList.add("drawn-again");
+      await settle();
+      expect(copy()!.classList.contains("drawn-again")).toBe(true);
+
+      await dragTo(5, 5, toolboxContainer);
+      expect(workspace.getInjectionDiv().querySelector(".morphic-drag-layer")).toBeNull();
+    }));
+
+  test("stays in the workspace where the browser has no place on top", async () => {
+    const { workspace, dragTo, shown } = await setUp();
+
+    await dragTo(600, 500);
+
+    expect(workspace.getInjectionDiv().querySelector(".morphic-drag-layer")).toBeNull();
+    expect(shown()[0]!.getSvgRoot().style.visibility).toBe("");
+  });
+});
+
 describe("the copy of a dragged tile", () => {
   test("sits in a layer of its own inside the toolbox, gone after the drag", async () => {
     const { toolboxContainer, dragTo, letGo, ghost } = await setUp();

@@ -142,6 +142,40 @@ export function workspacePoint(workspace: Blockly.WorkspaceSvg, clientX: number,
   );
 }
 
+/**
+ * A layer for what follows the pointer in a drag. It stays inside `parent`,
+ * so the styles that reach the parent's content reach it too, but the browser
+ * draws it on top of the page (as a popover), where nothing around the parent
+ * cuts it off. `onTop` is false in a browser without that: the layer then
+ * stays where the parent's edge ends it.
+ */
+export function openDragLayer(parent: HTMLElement): { layer: HTMLElement; onTop: boolean } {
+  const layer = document.createElement("div");
+  layer.className = "morphic-drag-layer";
+  Object.assign(layer.style, {
+    position: "fixed",
+    inset: "0 auto auto 0",
+    width: "0",
+    height: "0",
+    margin: "0",
+    border: "0",
+    padding: "0",
+    overflow: "visible",
+    background: "transparent",
+    color: "inherit",
+    pointerEvents: "none",
+  });
+  parent.appendChild(layer);
+  try {
+    layer.setAttribute("popover", "manual");
+    layer.showPopover();
+    return { layer, onTop: true };
+  } catch {
+    layer.removeAttribute("popover");
+    return { layer, onTop: false };
+  }
+}
+
 /** The blocks that only show a held tile, with the blocks in their slots. */
 const previewBlocks = new WeakSet<Blockly.Block>();
 
@@ -177,6 +211,8 @@ export class TileBlockPreview {
   private previewer: Blockly.InsertionMarkerPreviewer | undefined;
   private shown: SnapCandidate | undefined;
   private replaced: Blockly.BlockSvg | undefined;
+  // What shows the block on top of the page, where the view's edge does not cut it.
+  private raised: { holder: HTMLElement; canvas: SVGGElement; watch: MutationObserver } | undefined;
 
   /**
    * @param view The workspace the block is shown in.
@@ -216,12 +252,14 @@ export class TileBlockPreview {
         block.getSvgRoot().classList.add("morphic-drag-preview");
         block.getSvgRoot().style.pointerEvents = "none";
         this.view.getLayerManager()?.moveToDragLayer(block);
+        this.raise(block);
         this.block = block;
         this.type = type;
         this.previewer = new Blockly.InsertionMarkerPreviewer(block);
       } else {
         this.block.moveDuringDrag(at);
       }
+      this.alignLayer();
       this.showPlace(placed ? this.placeFor(this.block) : undefined);
     } finally {
       Blockly.Events.enable();
@@ -258,6 +296,9 @@ export class TileBlockPreview {
     } finally {
       Blockly.Events.enable();
     }
+    this.raised?.watch.disconnect();
+    this.raised?.holder.remove();
+    this.raised = undefined;
   }
 
   /**
@@ -293,6 +334,54 @@ export class TileBlockPreview {
     block.moveTo(at);
     block.initSvg();
     return block;
+  }
+
+  /**
+   * Show the block on top of the page. Inside the workspace its edge cuts a
+   * block held near it, and the next view covers the rest. Blockly needs the
+   * block where it is, so what is shown on top is a copy of its drawing, in a
+   * layer inside the workspace (the view's styles reach it), and the block
+   * itself is hidden. Without a place on top of the page the block stays as
+   * it is, cut like a block Blockly drags.
+   */
+  private raise(block: Blockly.BlockSvg): void {
+    const { layer: holder, onTop } = openDragLayer(this.view.getInjectionDiv() as HTMLElement);
+    if (!onTop) {
+      holder.remove();
+      return;
+    }
+    const svg = Blockly.utils.dom.createSvgElement(Blockly.utils.Svg.SVG, {}, holder);
+    Object.assign(svg.style, { position: "absolute", left: "0", top: "0", width: "1px", height: "1px", overflow: "visible" });
+    const canvas = Blockly.utils.dom.createSvgElement(Blockly.utils.Svg.G, {}, svg);
+    const root = block.getSvgRoot();
+    const copy = () => {
+      const drawn = root.cloneNode(true) as SVGElement;
+      drawn.style.visibility = "";
+      // Only the block answers to its id.
+      drawn.removeAttribute("data-id");
+      drawn.querySelectorAll("[data-id]").forEach((part) => part.removeAttribute("data-id"));
+      canvas.replaceChildren(drawn);
+    };
+    root.style.visibility = "hidden";
+    copy();
+    // The copy follows the block: a move only moves it, and what Blockly
+    // draws again (a field, a slot's default that settles) is copied again.
+    const watch = new MutationObserver((changes) => {
+      if (changes.some((change) => change.target !== root || change.attributeName !== "transform")) copy();
+      else canvas.firstElementChild?.setAttribute("transform", root.getAttribute("transform") ?? "");
+    });
+    watch.observe(root, { subtree: true, childList: true, attributes: true, characterData: true });
+    this.raised = { holder, canvas, watch };
+  }
+
+  /** Keep the layer where the workspace is, and as far scrolled and zoomed. */
+  private alignLayer(): void {
+    const raised = this.raised;
+    if (!raised) return;
+    const rect = this.view.getInjectionDiv().getBoundingClientRect();
+    raised.holder.style.left = `${rect.left}px`;
+    raised.holder.style.top = `${rect.top}px`;
+    raised.canvas.setAttribute("transform", `translate(${this.view.scrollX},${this.view.scrollY}) scale(${this.view.scale})`);
   }
 
   /**

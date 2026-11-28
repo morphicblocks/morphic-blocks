@@ -1,7 +1,7 @@
 import * as Blockly from "blockly";
 import { getLifecycleBehavior } from "./behavior-runtime";
 import { resolveBlocklyType } from "./block-namespace";
-import { workspaceDropTarget, type TileDropTarget, type TileTextPreview } from "./tile-drop";
+import { openDragLayer, workspaceDropTarget, type TileDropTarget, type TileTextPreview } from "./tile-drop";
 import { applyBlockView } from "./block-view";
 import { generateTextFromWorkspace } from "./template-codegen";
 import { ensureDragTextStyles, ensureTileHighlightStyles, ensureTileTouchStyles, ensureToolboxScrollStyles } from "./styles";
@@ -701,29 +701,8 @@ export class MorphicToolboxCanvas {
    * the fade at its edges for as long as the drag lasts.
    */
   private createDragLayer(): HTMLElement {
-    const layer = document.createElement("div");
-    layer.className = "morphic-drag-layer";
-    Object.assign(layer.style, {
-      position: "fixed",
-      inset: "0 auto auto 0",
-      width: "0",
-      height: "0",
-      margin: "0",
-      border: "0",
-      padding: "0",
-      overflow: "visible",
-      background: "transparent",
-      color: "inherit",
-      pointerEvents: "none",
-    });
-    this.container.appendChild(layer);
-    try {
-      layer.setAttribute("popover", "manual");
-      layer.showPopover();
-    } catch {
-      layer.removeAttribute("popover");
-      this.container.classList.add("morphic-toolbox-dragging");
-    }
+    const { layer, onTop } = openDragLayer(this.container);
+    if (!onTop) this.container.classList.add("morphic-toolbox-dragging");
     return layer;
   }
 
