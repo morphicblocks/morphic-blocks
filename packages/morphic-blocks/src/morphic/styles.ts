@@ -214,6 +214,8 @@ export function ensureToolboxScrollStyles(): void {
       `${hidden}.morphic-toolbox-more-above.morphic-toolbox-more-below) { ${fade("linear-gradient(transparent, #000 2rem, #000 calc(100% - 2rem), transparent)")} }`,
       // A fade also hides what reaches past the toolbox: the tile that is dragged out of it.
       `:where(.morphic-toolbox-dragging) { ${fade("none")} }`,
+      // A tile held over a view that takes none.
+      `:where(.morphic-drag-refused) { cursor: not-allowed; }`,
     ].join("\n"),
   );
 }

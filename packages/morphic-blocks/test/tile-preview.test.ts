@@ -344,15 +344,44 @@ describe("the copy of a dragged tile", () => {
 });
 
 describe("a read only workspace", () => {
-  test("shows no block and takes none", async () => {
-    const { dragTo, letGo, shown, ghost } = await setUp({ workspace: { kind: "workspace", editable: false }, codespace: "codespace" });
+  test("shows the block without a place for it, says that it takes none, and takes none", async () => {
+    const { workspaceContainer, toolboxContainer, slot, dragTo, letGo, shown, ghost } = await setUp({
+      workspace: { kind: "workspace", editable: false },
+      codespace: "codespace",
+    });
+    const tile = toolboxContainer.querySelector('[data-block-type="say"]')!;
+    const refused = (element: Element) => element.classList.contains("morphic-drag-refused");
+
+    await dragTo(slot.x + 5, slot.y + 5);
+    expect(shown()).toHaveLength(1);
+    expect(shown()[0]!.isInsertionMarker()).toBe(false);
+    expect(slot.isHighlighted()).toBe(false);
+    expect(ghost()!.style.visibility).toBe("hidden");
+    expect([refused(tile), refused(workspaceContainer)]).toEqual([true, true]);
+
+    letGo(slot.x + 5, slot.y + 5);
+    expect(shown()).toHaveLength(0);
+    expect([refused(tile), refused(workspaceContainer)]).toEqual([false, false]);
+  });
+
+  test("is no longer marked once the tile has left it", async () => {
+    const { workspaceContainer, toolboxContainer, dragTo } = await setUp({ workspace: { kind: "workspace", editable: false }, codespace: "codespace" });
+    const tile = toolboxContainer.querySelector('[data-block-type="say"]')!;
 
     await dragTo(600, 500);
-    expect(shown()).toHaveLength(0);
-    expect(ghost()!.style.visibility).toBe("");
+    await dragTo(5, 5, toolboxContainer);
 
-    letGo(600, 500);
-    expect(shown()).toHaveLength(0);
+    expect(tile.classList.contains("morphic-drag-refused")).toBe(false);
+    expect(workspaceContainer.classList.contains("morphic-drag-refused")).toBe(false);
+  });
+
+  test("an editable one is not marked", async () => {
+    const { workspaceContainer, toolboxContainer, dragTo } = await setUp();
+
+    await dragTo(600, 500);
+
+    expect(toolboxContainer.querySelector(".morphic-drag-refused")).toBeNull();
+    expect(workspaceContainer.classList.contains("morphic-drag-refused")).toBe(false);
   });
 });
 
@@ -411,5 +440,28 @@ describe("a tile dragged over a codespace", () => {
     tile.dispatchEvent(pointer("pointerup", 300, 40));
 
     expect(text()).toBeNull();
+  });
+
+  test("a read only codespace shows the text too, says that it takes none, and takes none", async () => {
+    const engine = new MorphicBlocks({ ...written, views: { workspace: "workspace", codespace: { kind: "codespace", editable: false } } }, {});
+    engines.push(engine);
+    const toolboxContainer = div();
+    const codespaceContainer = div();
+    await engine.mount({ workspaceContainer: div(), toolboxContainer, codespaceContainer });
+    const tile = toolboxContainer.querySelector('[data-block-type="say"]')!;
+    document.elementFromPoint = () => codespaceContainer;
+
+    tile.dispatchEvent(pointer("pointerdown", 200, 40));
+    tile.dispatchEvent(pointer("pointermove", 300, 40));
+    await frame();
+    expect(document.querySelector(".morphic-drag-text")?.textContent).toBe("say();");
+    expect(codespaceContainer.querySelector(".morphic-drop-preview")).toBeNull();
+    expect(tile.classList.contains("morphic-drag-refused")).toBe(true);
+    expect(codespaceContainer.classList.contains("morphic-drag-refused")).toBe(true);
+
+    tile.dispatchEvent(pointer("pointerup", 300, 40));
+    await settle();
+    expect(engine.getWorkspace()!.getAllBlocks(false)).toHaveLength(0);
+    expect(codespaceContainer.classList.contains("morphic-drag-refused")).toBe(false);
   });
 });

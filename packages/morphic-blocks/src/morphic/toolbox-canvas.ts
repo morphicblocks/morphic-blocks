@@ -38,6 +38,8 @@ const MOUSE_DRAG_DISTANCE = 4;
 const DRAG_TEXT_OFFSET = 12;
 /** A press held this long, in milliseconds, starts a drag in any direction. */
 const LONG_PRESS_MS = 350;
+/** On the dragged tile and on the view under it, while that view takes no tile. */
+const DRAG_REFUSED_CLASS = "morphic-drag-refused";
 
 /** Text as HTML with its tokens wrapped in the classes the codespace uses. */
 function highlightedHtml(text: string, rules: MorphicHighlightDefinition): string {
@@ -602,8 +604,16 @@ export class MorphicToolboxCanvas {
           const moved = `translate(${(last.x - down.clientX) / scale}px, ${(last.y - down.clientY) / scale}px)`;
           ghost.style.transform = size === 1 ? moved : `${moved} scale(${size})`;
           const next = this.dropTargetAt(last.x, last.y);
-          if (next !== target) target?.leave?.();
+          if (next !== target) {
+            target?.element.classList.remove(DRAG_REFUSED_CLASS);
+            target?.leave?.();
+          }
           target = next;
+          // A view that takes no tile says so: on the tile, which the pointer
+          // belongs to for the drag, and on the view under it.
+          const refused = target?.takes?.() === false;
+          tile.classList.toggle(DRAG_REFUSED_CLASS, refused);
+          target?.element.classList.toggle(DRAG_REFUSED_CLASS, refused);
           // The tile turns into what the view under it shows: over a workspace
           // the view draws the block itself, over a codespace the block is written.
           const look = target?.preview?.();
@@ -646,7 +656,10 @@ export class MorphicToolboxCanvas {
         cancelAnimationFrame(frame);
         // The target the tile is let go over still shows where the block goes,
         // and puts it there; it is left after that.
-        const into = drop && ghost ? this.dropTargetAt(x, y) : undefined;
+        const under = drop && ghost ? this.dropTargetAt(x, y) : undefined;
+        const into = under?.takes?.() === false ? undefined : under;
+        tile.classList.remove(DRAG_REFUSED_CLASS);
+        target?.element.classList.remove(DRAG_REFUSED_CLASS);
         if (target !== into) target?.leave?.();
         write(undefined);
         if (!ghost) return;

@@ -36,7 +36,7 @@ import { enforceStrictSlots } from "./strict-slots";
 import { parseTextToBlocks, parseValueToBlocks } from "./text-to-blocks";
 import { MorphicStyleManager, type MorphicModeStyle } from "./styles";
 import { toModeClassToken } from "./template";
-import { saveProgram, workspaceDropTarget, type TileDropTarget } from "./tile-drop";
+import { saveProgram, workspaceDropTarget, type TileDropTarget, type TileTextPreview } from "./tile-drop";
 import { MorphicToolboxCanvas } from "./toolbox-canvas";
 import { NUMBER_TEXT, watchTypedValues, type TypedValueTaker } from "./typed-values";
 import { buildToolboxDefinition } from "./toolbox";
@@ -1855,11 +1855,7 @@ export class MorphicBlocks extends EventTarget {
     // Tiles dragged from the toolbox.
     const tileTarget: TileDropTarget = {
       element: container,
-      // The tile shows as the view writes its block, in the view's font.
-      preview: () => ({
-        element: element(),
-        font: getComputedStyle(container.querySelector(".cm-content") ?? container).font || undefined,
-      }),
+      preview: () => this.tileTextLook(container, element()),
       over: (x, y, blockType, text) => showDropAt(x, y, text === undefined ? undefined : { blockType, text }),
       leave: hideDrop,
       drop: (blockType, x, y) => dropAt(x, y, blockType),
@@ -1886,6 +1882,11 @@ export class MorphicBlocks extends EventTarget {
       window.removeEventListener("mousemove", onRightMove);
       window.removeEventListener("mouseup", onRightUp);
     };
+  }
+
+  /** What a held tile shows over a codespace: the block as the view writes it, in the view's font. */
+  private tileTextLook(container: HTMLElement, element: string): TileTextPreview {
+    return { element, font: getComputedStyle(container.querySelector(".cm-content") ?? container).font || undefined };
   }
 
   /**
@@ -2764,6 +2765,16 @@ export class MorphicBlocks extends EventTarget {
         if (!this.views.has(view)) return;
         if (editing && this.workspace) {
           view.teardown = this.attachCodespaceDropTarget(editor, view.container, this.workspace, () => view.element);
+        } else {
+          // A read only view shows a held tile as it writes the block, and takes none.
+          const target: TileDropTarget = {
+            element: view.container,
+            preview: () => this.tileTextLook(view.container, view.element),
+            takes: () => false,
+            drop: () => {},
+          };
+          this.tileDropTargets.add(target);
+          view.teardown = () => this.tileDropTargets.delete(target);
         }
         this.linkAddedView();
       }),
@@ -2898,7 +2909,8 @@ export class MorphicBlocks extends EventTarget {
         Blockly.Events.setGroup(group);
       }
     };
-    const dropTile = editable ? this.attachWorkspaceTileDrop(mirror, options.container) : undefined;
+    // A read only view shows a held tile as its block too, and takes none.
+    const dropTile = this.attachWorkspaceTileDrop(mirror, options.container);
     if (editable) {
       mirror.addChangeListener(forward);
       // Undo and redo follow the program's own history.
@@ -2933,7 +2945,7 @@ export class MorphicBlocks extends EventTarget {
     view.teardown = () => {
       main.removeChangeListener(replay);
       mirror.removeChangeListener(forward);
-      dropTile?.();
+      dropTile();
       options.container.removeEventListener("click", followClick);
       resize?.disconnect();
       toolbar?.dispose();
@@ -2991,9 +3003,9 @@ export class MorphicBlocks extends EventTarget {
   }
 
   /**
-   * Tiles dragged to an editable added workspace show as their block there
-   * and, let go, add it to the main workspace at the same spot; the view
-   * shows it with its next copy. Returns the teardown.
+   * Tiles dragged to an added workspace show as their block there and, let
+   * go over an editable one, add it to the main workspace at the same spot;
+   * the view shows it with its next copy. Returns the teardown.
    */
   private attachWorkspaceTileDrop(view: Blockly.WorkspaceSvg, container: HTMLElement): () => void {
     const target = workspaceDropTarget(container, view, () => this.workspace, (blockType) => resolveBlocklyType(blockType, this.definitions));

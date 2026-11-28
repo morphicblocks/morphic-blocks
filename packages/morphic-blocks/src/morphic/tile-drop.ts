@@ -25,6 +25,12 @@ export interface TileDropTarget {
    */
   preview?: () => "block" | TileTextPreview | undefined;
   /**
+   * Whether the target takes the tile. One that does not (a read only view)
+   * still shows what the tile would be there, and the toolbox marks the drag
+   * as refused (`morphic-drag-refused`). Without it the target takes the tile.
+   */
+  takes?: () => boolean;
+  /**
    * The tile is over the target at this point. `text` is the block as the
    * target's code element writes it, for a target that shows text.
    */
@@ -181,8 +187,12 @@ export class TileBlockPreview {
     private readonly program: () => Blockly.WorkspaceSvg | null | undefined = () => view,
   ) {}
 
-  /** Show the block of a Blockly type at a place, in workspace coordinates. */
-  show(type: string, at: Blockly.utils.Coordinate): void {
+  /**
+   * Show the block of a Blockly type at a place, in workspace coordinates,
+   * and where it would go; `placed: false` shows the block alone, for a view
+   * that takes none.
+   */
+  show(type: string, at: Blockly.utils.Coordinate, placed = true): void {
     Blockly.Events.disable();
     try {
       // A view that took a fresh copy of the program has dropped the block.
@@ -212,7 +222,7 @@ export class TileBlockPreview {
       } else {
         this.block.moveDuringDrag(at);
       }
-      this.showPlace(this.placeFor(this.block));
+      this.showPlace(placed ? this.placeFor(this.block) : undefined);
     } finally {
       Blockly.Events.enable();
     }
@@ -334,7 +344,7 @@ export class TileBlockPreview {
  * A workspace as a place for tiles. Over `view` the tile shows as its block;
  * let go, the block is added to the program (the view itself, or the
  * workspace a copy of the program forwards to) at the same place. A read
- * only view takes nothing.
+ * only view shows the block and takes nothing.
  */
 export function workspaceDropTarget(
   element: HTMLElement,
@@ -346,10 +356,10 @@ export function workspaceDropTarget(
   const open = () => !view.options.readOnly;
   return {
     element,
-    preview: () => (open() ? "block" : undefined),
-    over: (x, y, blockType) => {
-      if (open()) preview.show(blocklyType(blockType), workspacePoint(view, x, y));
-    },
+    preview: () => "block",
+    takes: open,
+    // A read only view shows the block too, but no place for it.
+    over: (x, y, blockType) => preview.show(blocklyType(blockType), workspacePoint(view, x, y), open()),
     leave: () => preview.hide(),
     drop: (blockType, x, y) => {
       // The block goes where the preview showed its place.
