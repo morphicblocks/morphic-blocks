@@ -581,6 +581,11 @@ body {
   cursor: grabbing;
 }
 
+/* A tile held over a view that takes none (a read only view). */
+.morphic-block.morphic-drag-refused {
+  cursor: not-allowed;
+}
+
 /* The "info" custom element: a small round button on tiles. */
 .tile-info {
   width: 18px;
