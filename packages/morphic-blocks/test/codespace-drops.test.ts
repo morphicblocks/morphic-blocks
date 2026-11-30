@@ -113,6 +113,21 @@ test("a block that does not fit a top level chain lands as its own stack", async
   expect(draw.workspace.getTopBlocks(true)).toContain(draw);
 });
 
+test("the first block of a stack moves alone: the blocks after it stay", async () => {
+  const { create, move } = await setUp();
+  const [first, second, third] = [create("where"), create("where"), create("where")];
+  first.nextConnection!.connect(second.previousConnection!);
+  second.nextConnection!.connect(third.previousConnection!);
+
+  // To the end of its own stack: taken along, the stack would be put into itself.
+  move(first, { kind: "statement", targetBlockId: third.id, position: "after" });
+
+  expect(second.getPreviousBlock()).toBeNull();
+  expect(second.getNextBlock()).toBe(third);
+  expect(third.getNextBlock()).toBe(first);
+  expect(first.getNextBlock()).toBeNull();
+});
+
 test("a line of a top level chain is a place to connect", async () => {
   const engine = new MorphicBlocks(format, {});
   engines.push(engine);

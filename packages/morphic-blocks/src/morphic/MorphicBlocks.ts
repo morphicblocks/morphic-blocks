@@ -1672,9 +1672,9 @@ export class MorphicBlocks extends EventTarget {
       let placed = false;
       Blockly.Events.setGroup(true);
       try {
-        if (sourceId && block.getParent()) {
-          block.unplug(true);
-        }
+        // The block moves alone: the blocks after it stay, also when it was
+        // the first of its stack and nothing holds it.
+        if (sourceId) block.unplug(true);
         if (drop.target.kind === "top") {
           this.placeAtTopIndex(workspace, block, drop.target.index);
           placed = true;
@@ -1980,9 +1980,9 @@ export class MorphicBlocks extends EventTarget {
     let placed = false;
     Blockly.Events.setGroup(true);
     try {
-      if (block.getParent()) {
-        block.unplug(true);
-      }
+      // The block moves alone: the blocks after it stay, also when it was
+      // the first of its stack and nothing holds it.
+      block.unplug(true);
       if (drop.target.kind === "top") {
         this.placeAtTopIndex(workspace, block, drop.target.index);
         placed = true;
