@@ -42,7 +42,7 @@ afterEach(() => {
 
 /** jsdom has no PointerEvent, so a mouse event carries the pointer fields. */
 function pointer(type: string, x: number, y: number): Event {
-  const event = new MouseEvent(type, { bubbles: true, clientX: x, clientY: y });
+  const event = new MouseEvent(type, { bubbles: true, clientX: x, clientY: y, buttons: type === "pointerup" ? 0 : 1 });
   Object.assign(event, { pointerId: 1, pointerType: "mouse", isPrimary: true });
   return event;
 }
@@ -398,6 +398,44 @@ describe("the copy of a dragged tile", () => {
 
     letGo(5, 5);
     expect(toolboxContainer.classList.contains("morphic-toolbox-dragging")).toBe(false);
+  });
+});
+
+describe("a drag of a tile always ends", () => {
+  const left = () => document.querySelectorAll(".morphic-drag-ghost, .morphic-drag-layer, .morphic-drag-text, .morphic-drag-preview").length;
+
+  test("when the pointer is let go over anything, also when the tile no longer holds it", async () => {
+    const { workspaceContainer, dragTo, shown, slot } = await setUp();
+    await dragTo(slot.x + 5, slot.y + 5);
+
+    // A browser can take the pointer from the tile: the release then goes to what is under it.
+    workspaceContainer.dispatchEvent(pointer("pointerup", slot.x + 5, slot.y + 5));
+
+    expect(left()).toBe(0);
+    expect(shown()).toHaveLength(1);
+    expect(shown()[0]!.isInsertionMarker()).toBe(false);
+  });
+
+  test("when the pointer comes back with nothing pressed, and adds no block", async () => {
+    const { workspace, dragTo } = await setUp();
+    const blocks = workspace.getAllBlocks(false).length;
+    await dragTo(600, 500);
+    expect(left()).toBeGreaterThan(0);
+
+    // Let go where the page was not told: the next move says so.
+    document.body.dispatchEvent(Object.assign(new MouseEvent("pointermove", { bubbles: true, clientX: 20, clientY: 20, buttons: 0 }), { pointerId: 1, pointerType: "mouse", isPrimary: true }));
+
+    expect(left()).toBe(0);
+    expect(workspace.getAllBlocks(false)).toHaveLength(blocks);
+  });
+
+  test("when the next one starts", async () => {
+    const { toolboxContainer, dragTo } = await setUp();
+    await dragTo(600, 500);
+    expect(document.querySelectorAll(".morphic-drag-ghost")).toHaveLength(1);
+
+    toolboxContainer.querySelector('[data-block-type="repeat"]')!.dispatchEvent(pointer("pointerdown", 10, 10));
+    expect(left()).toBe(0);
   });
 });
 

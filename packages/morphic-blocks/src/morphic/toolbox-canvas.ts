@@ -83,6 +83,8 @@ export class MorphicToolboxCanvas {
   /** Targets besides the workspace, such as codespaces, for touch drags. */
   private readonly dropTargets: () => TileDropTarget[];
   private readonly workspaceTarget: TileDropTarget;
+  /** Ends the drag of a tile that is going on, without a drop. */
+  private endDrag: (() => void) | undefined;
   /** Names of the collapsed categories; kept across redraws. */
   private readonly collapsedCategories = new Set<string>();
   /** Each drawn category's parts, to collapse or expand without a redraw. */
@@ -169,6 +171,7 @@ export class MorphicToolboxCanvas {
   }
 
   dispose(): void {
+    this.endDrag?.();
     this.workspaceTarget.leave?.();
     this.container.removeEventListener("scroll", this.onScroll);
     this.resizeObserver?.disconnect();
@@ -519,6 +522,8 @@ export class MorphicToolboxCanvas {
       if (!down.isPrimary || (mouse ? down.button !== 0 : this.options.touch === false)) return;
       // A press on a control inside a custom element is for the control, not a drag.
       if (isCustomControl(down.target)) return;
+      // A drag whose end never arrived ends where the next one starts.
+      this.endDrag?.();
 
       const rect = tile.getBoundingClientRect();
       let ghost: HTMLElement | undefined;
@@ -625,6 +630,12 @@ export class MorphicToolboxCanvas {
 
       const onMove = (e: PointerEvent) => {
         if (e.pointerId !== down.pointerId) return;
+        // Nothing presses any more: the pointer was let go where the page
+        // was not told (outside the window, or while the browser held it).
+        if (e.buttons === 0) {
+          finish(false);
+          return;
+        }
         last = { x: e.clientX, y: e.clientY };
         const dx = Math.abs(e.clientX - down.clientX);
         const dy = Math.abs(e.clientY - down.clientY);
@@ -643,48 +654,66 @@ export class MorphicToolboxCanvas {
         if (e.key === "Escape") finish(false);
       };
 
+      let over = false;
       const finish = (drop: boolean, x = last.x, y = last.y) => {
+        if (over) return;
+        over = true;
+        if (this.endDrag === cancel) this.endDrag = undefined;
         window.clearTimeout(longPress);
-        tile.removeEventListener("pointermove", onMove);
-        tile.removeEventListener("pointerup", end);
-        tile.removeEventListener("pointercancel", end);
+        window.removeEventListener("pointermove", onMove, true);
+        window.removeEventListener("pointerup", end, true);
+        window.removeEventListener("pointercancel", end, true);
         tile.removeEventListener("touchmove", onTouchMove);
         tile.removeEventListener("contextmenu", prevent);
         document.removeEventListener("selectstart", prevent);
         window.removeEventListener("keydown", onKey, true);
-        tile.releasePointerCapture?.(down.pointerId);
+        if (tile.hasPointerCapture?.(down.pointerId)) tile.releasePointerCapture(down.pointerId);
         cancelAnimationFrame(frame);
         // The target the tile is let go over still shows where the block goes,
         // and puts it there; it is left after that.
         const under = drop && ghost ? this.dropTargetAt(x, y) : undefined;
         const into = under?.takes?.() === false ? undefined : under;
-        tile.classList.remove(DRAG_REFUSED_CLASS);
-        target?.element.classList.remove(DRAG_REFUSED_CLASS);
-        if (target !== into) target?.leave?.();
-        write(undefined);
-        if (!ghost) return;
-        ghost.remove();
-        ghost = undefined;
-        layer?.remove();
-        layer = undefined;
-        this.container.classList.remove("morphic-toolbox-dragging");
+        const dragged = ghost !== undefined;
+        // What follows the pointer goes whatever a view does when it is left.
+        try {
+          if (target !== into) target?.leave?.();
+        } finally {
+          tile.classList.remove(DRAG_REFUSED_CLASS);
+          target?.element.classList.remove(DRAG_REFUSED_CLASS);
+          write(undefined);
+          ghost?.remove();
+          ghost = undefined;
+          layer?.remove();
+          layer = undefined;
+          this.container.classList.remove("morphic-toolbox-dragging");
+        }
+        if (!dragged) return;
         // The click that ends a drag with the mouse is no press on the tile.
         if (mouse) {
           const swallow = (e: Event) => e.stopPropagation();
           tile.addEventListener("click", swallow, { capture: true, once: true });
           window.setTimeout(() => tile.removeEventListener("click", swallow, true), 0);
         }
-        into?.drop(blockType, x, y);
-        into?.leave?.();
+        try {
+          into?.drop(blockType, x, y);
+        } finally {
+          into?.leave?.();
+        }
       };
       const end = (e: PointerEvent) => {
         if (e.pointerId === down.pointerId) finish(e.type === "pointerup", e.clientX, e.clientY);
       };
+      const cancel = () => finish(false);
+      this.endDrag = cancel;
 
+      // The tile holds the pointer for the drag, so the views under it take no
+      // part. The drag itself listens on the window: a browser can take the
+      // pointer from the tile without a word, and what follows the pointer
+      // would then stay on the page with nothing left to end it.
       tile.setPointerCapture?.(down.pointerId);
-      tile.addEventListener("pointermove", onMove);
-      tile.addEventListener("pointerup", end);
-      tile.addEventListener("pointercancel", end);
+      window.addEventListener("pointermove", onMove, true);
+      window.addEventListener("pointerup", end, true);
+      window.addEventListener("pointercancel", end, true);
       tile.addEventListener("touchmove", onTouchMove, { passive: false });
       tile.addEventListener("contextmenu", prevent);
       // Moving the mouse with the button down would select the page's text.

@@ -70,7 +70,7 @@ describe("a custom element", () => {
     const { tile, info } = await toolbox({ info: infoButton });
     const button = info().querySelector("button")!;
     const pointer = (type: string, x: number) =>
-      Object.assign(new MouseEvent(type, { bubbles: true, clientX: x }), { pointerId: 1, pointerType: "mouse", isPrimary: true });
+      Object.assign(new MouseEvent(type, { bubbles: true, clientX: x, buttons: type === "pointerup" ? 0 : 1 }), { pointerId: 1, pointerType: "mouse", isPrimary: true });
 
     button.dispatchEvent(pointer("pointerdown", 0));
     tile().dispatchEvent(pointer("pointermove", 50));

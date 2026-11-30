@@ -41,7 +41,7 @@ afterEach(() => {
 
 /** jsdom has no PointerEvent, so a mouse event carries the pointer fields. */
 function pointer(type: string, x: number, y: number, pointerType: string): Event {
-  const event = new MouseEvent(type, { bubbles: true, clientX: x, clientY: y });
+  const event = new MouseEvent(type, { bubbles: true, clientX: x, clientY: y, buttons: type === "pointerup" ? 0 : 1 });
   Object.assign(event, { pointerId: 1, pointerType, isPrimary: true });
   return event;
 }
