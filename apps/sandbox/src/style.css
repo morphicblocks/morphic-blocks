@@ -581,8 +581,10 @@ body {
   cursor: grabbing;
 }
 
-/* A tile held over a view that takes none (a read only view). */
-.morphic-block.morphic-drag-refused {
+/* A tile held over a view that takes none (a read only view), or over a spot
+   of a codespace that takes none. */
+.morphic-block.morphic-drag-refused,
+.morphic-block.morphic-drag-no-place {
   cursor: not-allowed;
 }
 
