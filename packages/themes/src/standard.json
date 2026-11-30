@@ -7,7 +7,8 @@
     "foreground": "#000000",
     "gutterBackground": "#ffffff",
     "gutterForeground": "#237893",
-    "selectionBackground": "#add6ff"
+    "selectionBackground": "#add6ff",
+    "dropIndicator": "#005fb8"
   },
   "dark": {
     "fontSize": "14px",
@@ -17,6 +18,7 @@
     "foreground": "#d4d4d4",
     "gutterBackground": "#1e1e1e",
     "gutterForeground": "#858585",
-    "selectionBackground": "#264f78"
+    "selectionBackground": "#264f78",
+    "dropIndicator": "#5a86bc"
   }
 }

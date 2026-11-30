@@ -12,7 +12,7 @@ describe("themes", () => {
   test("use hex colors", () => {
     for (const theme of versions) {
       for (const [field, value] of Object.entries(theme)) {
-        if (/background|foreground/i.test(field)) expect(value).toMatch(/^#[0-9a-f]{6}$/);
+        if (/background|foreground|indicator/i.test(field)) expect(value).toMatch(/^#[0-9a-f]{6}$/);
       }
     }
   });
