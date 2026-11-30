@@ -773,7 +773,8 @@ export class MorphicToolboxCanvas {
   /** The block as a code element writes it, as what follows the pointer over a codespace. */
   private createDragText(blockType: string, elementName: string): HTMLElement | null {
     const definition = this.definitions.get(blockType);
-    const text = definition ? this.createCodeText(definition, this.currentMode, elementName)?.trimEnd() : undefined;
+    // What is dragged shows as it will read in the codespace after the drop.
+    const text = definition ? this.createCodeText(definition, this.currentMode, elementName, true)?.trimEnd() : undefined;
     if (!text) return null;
     const holder = document.createElement("div");
     holder.className = `morphic-drag-text morphic-drag-text-${toModeClassToken(elementName)}`;
@@ -887,6 +888,8 @@ export class MorphicToolboxCanvas {
     definition: MorphicBlockDefinition,
     mode: MorphicModeName,
     elementName: string,
+    /** As a codespace writes the block: with what the language puts into a body without blocks. */
+    asCode = false,
   ): string | null {
     try {
       const block = this.createPreviewBlock(definition, mode, elementName);
@@ -898,7 +901,7 @@ export class MorphicToolboxCanvas {
         this.modes,
         elementName,
         // A tile shows the block, not runnable code, so an empty body stays empty.
-        { emptyStatements: false },
+        { emptyStatements: asCode },
       );
       block.dispose(false);
       return code;

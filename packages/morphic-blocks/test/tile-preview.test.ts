@@ -560,6 +560,38 @@ describe("a tile dragged over a codespace", () => {
     expect(text()).toBeNull();
   });
 
+  test("shows what the language puts into a body without blocks, as the codespace will write it", async () => {
+    const engine = new MorphicBlocks(
+      {
+        elementTypes: { shapes: "code", script: "code" },
+        code: { script: { emptyStatement: "pass" } },
+        modes: [{ name: "only", elements: ["shapes"] }],
+        presets: [{ name: "both", toolbox: "only", views: { workspace: "shapes", codespace: "script" } }],
+        blocks: [
+          { identifier: "loop", elements: { shapes: "loop %1", script: "loop:\n  %1" }, inputSlots: { "1": { kind: "statement", name: "BODY" } }, shape: "statement" },
+        ],
+      },
+      {},
+    );
+    engines.push(engine);
+    const toolboxContainer = div();
+    const codespaceContainer = div();
+    await engine.mount({ workspaceContainer: div(), toolboxContainer, codespaceContainer });
+    const tile = toolboxContainer.querySelector('[data-block-type="loop"]')!;
+    document.elementFromPoint = () => codespaceContainer;
+
+    tile.dispatchEvent(pointer("pointerdown", 200, 40));
+    tile.dispatchEvent(pointer("pointermove", 300, 40));
+    await frame();
+
+    expect(document.querySelector(".morphic-drag-text")?.textContent).toBe("loop:\n  pass");
+    expect(codespaceContainer.querySelector(".morphic-drop-preview")?.textContent).toBe("loop:\n  pass");
+    tile.dispatchEvent(pointer("pointerup", 300, 40));
+    await settle();
+    // The same as the codespace writes after the drop.
+    expect(engine.generateText("script")).toBe("loop:\n  pass");
+  });
+
   test("a read only codespace shows the text too, says that it takes none, and takes none", async () => {
     const engine = new MorphicBlocks({ ...written, views: { workspace: "workspace", codespace: { kind: "codespace", editable: false } } }, {});
     engines.push(engine);
