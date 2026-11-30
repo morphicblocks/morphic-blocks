@@ -1000,6 +1000,12 @@ export interface MorphicCodeEditorTheme {
   /** Text selection highlight colour. */
   selectionBackground?: string;
   /**
+   * Colour of the line that marks where dragged code would go
+   * (`morphic-drop-indicator-above` / `-below`). The app's CSS can set
+   * another look for these classes, or none.
+   */
+  dropIndicator?: string;
+  /**
    * A CodeMirror theme (an extension, e.g. `oneDark` from
    * `@codemirror/theme-one-dark`) for the editor's colours. The colours above
    * then default to the theme's; any set here still win. Token colours stay

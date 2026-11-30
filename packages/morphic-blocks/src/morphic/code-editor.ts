@@ -1,5 +1,5 @@
 import type * as Blockly from "blockly";
-import { ensureRejectedValueStyles } from "./styles";
+import { ensureCodeDragStyles, ensureRejectedValueStyles } from "./styles";
 import { buildHighlightExtensions } from "./syntax-highlight";
 import type {
   MorphicCodeEditorOptions,
@@ -81,6 +81,7 @@ const DEFAULT_THEME: Required<Omit<MorphicCodeEditorTheme, "codemirror">> = {
   gutterBackground: "#1e1e1e",
   gutterForeground: "#858585",
   selectionBackground: "#264f78",
+  dropIndicator: "#5a86bc",
 };
 
 /**
@@ -215,6 +216,8 @@ function buildThemeExtension(
       // A colour left to the CodeMirror theme is not written (null).
       backgroundColor: t.background ?? null,
       color: t.foreground ?? null,
+      // The line that marks where dragged code would go takes its colour from here.
+      "--morphic-drop-indicator": t.dropIndicator ?? null,
     },
     // CodeMirror's own theme sets monospace on the scroller, which the text
     // would inherit instead of the font set on the editor above.
@@ -645,6 +648,7 @@ export class MorphicCodeEditor {
 
   async mount(): Promise<void> {
     void ensureCodeEditorStyles();
+    ensureCodeDragStyles();
     this.cm = await loadCodeMirror(this.javascript);
     if (this.disposed) return;
     const { view: cmView, state: cmState, langJs } = this.cm;
@@ -1184,16 +1188,8 @@ export class MorphicCodeEditor {
       },
     });
 
-    const indicatorTheme = cmView.EditorView.baseTheme({
-      ".morphic-drop-indicator-above": {
-        boxShadow: "inset 0 2px 0 0 #5a86bc",
-      },
-      ".morphic-drop-indicator-below": {
-        boxShadow: "inset 0 -2px 0 0 #5a86bc",
-      },
-    });
-
-    return [indicatorField, indicatorTheme];
+    // The look of the line is in the page's styles (`ensureCodeDragStyles`).
+    return [indicatorField];
   }
 
   /**

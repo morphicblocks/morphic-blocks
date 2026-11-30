@@ -32,6 +32,29 @@ test("the theme's font is set where the text takes it from", async () => {
   expect(css).toMatch(/\.cm-scroller\s*\{[^}]*font-family:\s*Georgia/);
 });
 
+test("the line that marks where dragged code goes takes the theme's colour, and any rule of the app wins", async () => {
+  const engine = new MorphicBlocks(
+    {
+      elementTypes: { code: "code" },
+      modes: [{ name: "only", elements: ["code"] }],
+      blocks: [{ identifier: "say", elements: { code: "say()" }, shape: "statement" }],
+    },
+    {},
+  );
+  engines.push(engine);
+  await engine.mount({ workspaceContainer: div(), codespaceContainer: div(), editorTheme: { dropIndicator: "#ff8800" } });
+
+  const css = Array.from(document.querySelectorAll("style"))
+    .map((style) => style.textContent)
+    .join("\n");
+  // The theme hands the colour over; without one the default stands.
+  expect(css).toMatch(/--morphic-drop-indicator:\s*#ff8800/);
+  const own = document.querySelector('style[data-morphic-source="code-drag"]')?.textContent ?? "";
+  expect(own).toContain(":where(.morphic-drop-indicator-above) { box-shadow: inset 0 2px 0 0 var(--morphic-drop-indicator, #5a86bc); }");
+  // Without weight, so the app can give the line another look, or none.
+  expect(own.split("\n").every((rule) => rule.startsWith(":where("))).toBe(true);
+});
+
 test("the workspace border Blockly draws is off by default and styleable", async () => {
   const engine = new MorphicBlocks(
     {

@@ -190,6 +190,22 @@ export function ensureRejectedValueStyles(): void {
   addStyle("value-rejected", ":where(.morphic-value-rejected) { outline: 2px solid #d32f2f; outline-offset: 1px; }");
 }
 
+/**
+ * The line that marks where dragged code would go in a codespace, in the
+ * colour of the view's theme. `:where()` gives the rules no weight, so any
+ * rule of the app wins.
+ */
+export function ensureCodeDragStyles(): void {
+  const line = "var(--morphic-drop-indicator, #5a86bc)";
+  addStyle(
+    "code-drag",
+    [
+      `:where(.morphic-drop-indicator-above) { box-shadow: inset 0 2px 0 0 ${line}; }`,
+      `:where(.morphic-drop-indicator-below) { box-shadow: inset 0 -2px 0 0 ${line}; }`,
+    ].join("\n"),
+  );
+}
+
 export function ensureTileTouchStyles(): void {
   addStyle(
     "tile-touch",
