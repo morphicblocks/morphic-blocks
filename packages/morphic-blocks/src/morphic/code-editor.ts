@@ -1221,6 +1221,8 @@ export class MorphicCodeEditor {
         el.className = `morphic-drop-preview morphic-drop-preview-${this.kind}`;
         el.textContent = this.text;
         if (this.kind === "line") {
+          // The line that marks the place is the upper edge of the text.
+          el.classList.add("morphic-drop-indicator-above");
           // A line of its own starts where the lines of the code start.
           const line = view.contentDOM.querySelector(".cm-line");
           if (line) el.style.paddingLeft = getComputedStyle(line).paddingLeft;
@@ -1267,10 +1269,12 @@ export class MorphicCodeEditor {
             const widget = new DropText(indented(text, indent, ""), "fill");
             const from = line.from + indent.length;
             return cmView.Decoration.set([
+              // The text stands in the line, so the line carries the mark of the place.
+              cmView.Decoration.line({ class: "morphic-drop-indicator-above" }).range(line.from),
               from < line.to
                 ? cmView.Decoration.replace({ widget }).range(from, line.to)
                 : cmView.Decoration.widget({ widget, side: 1 }).range(line.to),
-            ]);
+            ], true);
           }
           const line = lineAt(place.line);
           const indent = place.indentLine ? leading(lineAt(place.indentLine).text) : "";

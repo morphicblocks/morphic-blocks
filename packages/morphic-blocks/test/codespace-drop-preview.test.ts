@@ -92,6 +92,8 @@ describe("a tile dragged over a codespace", () => {
     await dragOver("say", { line: 2, lowerHalf: true });
 
     expect(preview()?.classList.contains("morphic-drop-preview-line")).toBe(true);
+    // The line that marks the place is the upper edge of the text.
+    expect(preview()?.classList.contains("morphic-drop-indicator-above")).toBe(true);
     expect(lines()).toEqual(["loop {", "  say();", "  say();", "}"]);
     // What is shown is no text of the program.
     expect(editor.editorView.state.doc.toString().trim()).toBe("loop {\n  say();\n}");
@@ -128,6 +130,8 @@ describe("a tile dragged over a codespace", () => {
     await dragOver("say", { line: 2 });
 
     expect(preview()?.classList.contains("morphic-drop-preview-fill")).toBe(true);
+    // The text stands in the line, so the line carries the mark of the place.
+    expect(preview()?.closest(".cm-line")?.classList.contains("morphic-drop-indicator-above")).toBe(true);
     expect(lines()).toEqual(["loop {", "  say();", "}"]);
   });
 
@@ -149,6 +153,7 @@ describe("a tile dragged over a codespace", () => {
     await dragOver("seven", { line: 1, char: 5 });
 
     expect(preview()?.classList.contains("morphic-drop-preview-value")).toBe(true);
+    expect(document.querySelector(".morphic-drop-indicator-above, .morphic-drop-indicator-below")).toBeNull();
     expect(lines()).toEqual(["show(7);"]);
   });
 
