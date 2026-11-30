@@ -1,6 +1,6 @@
 {
   "name": "@morphicblocks/themes",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Ready-made themes for Morphic Blocks code views",
   "repository": {
     "type": "git",
