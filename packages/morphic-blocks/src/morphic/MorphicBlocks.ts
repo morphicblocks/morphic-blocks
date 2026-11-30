@@ -2222,78 +2222,91 @@ export class MorphicBlocks extends EventTarget {
       }
     }
 
-    // Slot-based detection: if the cursor is inside *any* statement input's
-    // body (deepest match wins), resolve to a position within that slot's
-    // chain. Walking the slot's children inside that range catches the
-    // common "between two siblings" case as well as empty bodies.
-    //
-    // When a grip-drag is in progress, exclude the source from the children
-    // walk: hovering on the source's own line then resolves to "after the
-    // remaining last child" (a real move) instead of "after self" (no-op).
+    // A block that is moved is no place to go: the line it is on then reads
+    // as the place after what is left, not as "after itself".
+    const dragSourceId = getActiveGripDragSourceId();
+    const lowerHalf = editor.isInLowerHalfOfLine(line, clientY);
+
+    /** The blocks in a body, without the one that is moved. */
+    const childrenOf = (parent: Blockly.Block, inputName: string): Blockly.BlockSvg[] => {
+      const children: Blockly.BlockSvg[] = [];
+      for (let cur = parent.getInput(inputName)?.connection?.targetBlock() ?? null; cur; cur = cur.getNextBlock()) {
+        if (cur.id !== dragSourceId) children.push(cur as Blockly.BlockSvg);
+      }
+      return children;
+    };
+
+    type Drop = NonNullable<ReturnType<MorphicBlocks["computeCodespaceDrop"]>>;
+    /** The start or the end of a body. */
+    const bodyEdge = (parent: Blockly.Block, inputName: string, range: { startLine: number; endLine: number }, edge: "start" | "end"): Drop => {
+      const children = childrenOf(parent, inputName);
+      const first = children[0];
+      const firstPos = first && meta.get(first.id);
+      if (edge === "start" && first && firstPos) {
+        return {
+          indicator: { kind: "line", line: firstPos.startLine, position: "above" },
+          target: { kind: "statement", targetBlockId: first.id, position: "before" },
+        };
+      }
+      const last = children[children.length - 1];
+      const lastPos = last && meta.get(last.id);
+      return {
+        indicator: last
+          ? { kind: "line", line: lastPos?.endLine ?? range.endLine, position: "below" }
+          : { kind: "line", line: range.startLine, position: "above" },
+        target: { kind: "into-slot", parentBlockId: parent.id, inputName },
+      };
+    };
+
+    /**
+     * A line of a block that is none of a body's: the line it starts with,
+     * one between two bodies (`} else {`), or the one it ends with. The place
+     * is the nearest one: the upper half of the line is the end of the body
+     * above it, the lower half the start of the body below it. Without a body
+     * on that side, the block itself is the place: before it, or after it.
+     * Told by where the bodies are in the text, so it holds for every block
+     * with bodies, however many, in every language.
+     */
+    const onOwnLine = (block: Blockly.Block, pos: MorphicCodeBlockPosition): Drop | "before" | "after" => {
+      const bodies = Object.entries(pos.statementSlots ?? {}).filter(([inputName]) => block.getInput(inputName)?.connection);
+      const above = bodies.filter(([, range]) => range.endLine < line).sort((a, b) => b[1].endLine - a[1].endLine)[0];
+      const below = bodies.filter(([, range]) => range.startLine > line).sort((a, b) => a[1].startLine - b[1].startLine)[0];
+      if (!lowerHalf && above) return bodyEdge(block, above[0], above[1], "end");
+      if (lowerHalf && below) return bodyEdge(block, below[0], below[1], "start");
+      // A block without bodies is entered from above until its last line's lower half.
+      if (bodies.length === 0) return lowerHalf && line === pos.endLine ? "after" : "before";
+      return lowerHalf ? "after" : "before";
+    };
+
+    // Inside a body (the deepest one wins): on one of its blocks, or on a
+    // line of the body that holds none.
     const slotMatch = this.findInnermostStatementSlotAtLine(line, meta);
     if (slotMatch) {
       const parent = this.workspace.getBlockById(slotMatch.blockId) as Blockly.BlockSvg | null;
       if (parent) {
-        const dragSourceId = getActiveGripDragSourceId();
-        const children: Blockly.BlockSvg[] = [];
-        let cur = parent
-          .getInput(slotMatch.inputName)
-          ?.connection?.targetBlock() as Blockly.BlockSvg | null;
-        while (cur) {
-          if (cur.id !== dragSourceId) {
-            children.push(cur);
-          }
-          cur = cur.getNextBlock() as Blockly.BlockSvg | null;
-        }
-
-        // Cursor sitting on one of the slot's existing children → before/after.
-        for (const child of children) {
+        for (const child of childrenOf(parent, slotMatch.inputName)) {
           const cpos = meta.get(child.id);
           if (!cpos) continue;
           if (line < cpos.startLine || line > cpos.endLine) continue;
-
-          const onLastLine = line === cpos.endLine;
-          const lowerHalf = editor.isInLowerHalfOfLine(line, clientY);
-          if (onLastLine && lowerHalf) {
-            return {
-              indicator: { kind: "line", line: cpos.endLine, position: "below" },
-              target: { kind: "statement", targetBlockId: child.id, position: "after" },
-            };
-          }
-          return {
-            indicator: { kind: "line", line: cpos.startLine, position: "above" },
-            target: { kind: "statement", targetBlockId: child.id, position: "before" },
-          };
+          const place = onOwnLine(child, cpos);
+          if (typeof place === "object") return place;
+          return place === "after"
+            ? {
+                indicator: { kind: "line", line: cpos.endLine, position: "below" },
+                target: { kind: "statement", targetBlockId: child.id, position: "after" },
+              }
+            : {
+                indicator: { kind: "line", line: cpos.startLine, position: "above" },
+                target: { kind: "statement", targetBlockId: child.id, position: "before" },
+              };
         }
-
-        // Cursor is in the slot but not on any existing child — empty body
-        // or whitespace tail line. Append to the slot.
-        if (children.length > 0) {
-          const last = children[children.length - 1]!;
-          const lastPos = meta.get(last.id);
-          return {
-            indicator: { kind: "line", line: lastPos?.endLine ?? slotMatch.range.endLine, position: "below" },
-            target: {
-              kind: "into-slot",
-              parentBlockId: slotMatch.blockId,
-              inputName: slotMatch.inputName,
-            },
-          };
-        }
-        return {
-          indicator: { kind: "line", line: slotMatch.range.startLine, position: "above" },
-          target: {
-            kind: "into-slot",
-            parentBlockId: slotMatch.blockId,
-            inputName: slotMatch.inputName,
-          },
-        };
+        // An empty body, or a line after its last block: the end of the body.
+        return bodyEdge(parent, slotMatch.inputName, slotMatch.range, "end");
       }
     }
 
     // Top level: every block of a top level chain is a place to connect,
     // like a child in a slot; one that does not fit lands as its own stack.
-    const dragSourceId = getActiveGripDragSourceId();
     for (let i = 0; i < tops.length; i++) {
       for (let member: Blockly.Block | null = tops[i]!; member; member = member.getNextBlock()) {
         if (member.id === dragSourceId) continue;
@@ -2301,9 +2314,9 @@ export class MorphicBlocks extends EventTarget {
         if (!pos) continue;
         if (line < pos.startLine || line > pos.endLine) continue;
 
-        const onLastLine = line === pos.endLine;
-        const lowerHalf = editor.isInLowerHalfOfLine(line, clientY);
-        const after = onLastLine && lowerHalf;
+        const place = onOwnLine(member, pos);
+        if (typeof place === "object") return place;
+        const after = place === "after";
         const isLast = after && !member.getNextBlock();
         return {
           indicator: after
