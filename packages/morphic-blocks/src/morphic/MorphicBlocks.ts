@@ -1559,11 +1559,14 @@ export class MorphicBlocks extends EventTarget {
     type CodespaceDrop = NonNullable<ReturnType<MorphicBlocks["computeCodespaceDrop"]>>;
     // The drop a tile's text is shown at: the tile let go goes there.
     let shownDrop: CodespaceDrop | null = null;
+    // What is shown for it: the text, and whether it stands inside a line.
+    let shownAs: { key: string; inLine: boolean } | null = null;
     // What was last asked of `fitFor`, and the answer.
     let asked: { key: string; fit: CodespaceDrop | null } | undefined;
 
     const hideDrop = () => {
       shownDrop = null;
+      shownAs = null;
       asked = undefined;
       editor.hideDropIndicator();
       editor.hideValueSlotHighlight();
@@ -1609,10 +1612,23 @@ export class MorphicBlocks extends EventTarget {
      * it would not go. Without a text, only the line or an outline.
      */
     const showDropAt = (x: number, y: number, held?: Held) => {
-      // The text shown moves the code around it. The point is read in the
-      // code as it is, without that text: else the place would change under
-      // a pointer that stays where it is, and the drop would go elsewhere.
-      if (shownDrop) editor.hideDropPreview();
+      // The text shown moves the code around it, so where the pointer is has
+      // to be read with care, or the place changes under a pointer that
+      // stays where it is.
+      if (shownDrop && shownAs) {
+        if (shownAs.inLine) {
+          // A text inside a line can be shorter than what it stands for: the
+          // pointer would be past the line's end. It is taken away, and the
+          // point read in the code as it is without it.
+          editor.hideDropPreview();
+        } else if (editor.isOnDropPreview(x, y)) {
+          // A text on lines of its own pushes the lines after it down, by
+          // many lines for a block with a body. The pointer on that text
+          // keeps the place; beside it, the code is read as it is seen, so a
+          // line is where the person points.
+          return;
+        }
+      }
       const aimed = this.computeCodespaceDrop(editor, x, y);
       const drop = aimed && held ? held.fit(aimed) : aimed;
       if (!drop) {
@@ -1622,10 +1638,16 @@ export class MorphicBlocks extends EventTarget {
         return;
       }
       if (held) {
+        const place = this.dropPreviewPlace(editor, drop);
+        const key = `${held.text}\n${JSON.stringify(place)}`;
+        const inLine = place.kind === "value";
         shownDrop = drop;
+        // Shown there already: nothing moves.
+        if (shownAs?.key === key && !inLine) return;
+        shownAs = { key, inLine };
         editor.hideDropIndicator();
         editor.hideValueSlotHighlight();
-        editor.showDropPreview(held.text, this.dropPreviewPlace(editor, drop));
+        editor.showDropPreview(held.text, place);
         return;
       }
       if (drop.indicator.kind === "line") {

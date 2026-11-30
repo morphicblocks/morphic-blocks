@@ -1683,6 +1683,18 @@ export class MorphicCodeEditor {
     this.editorView.dispatch({ effects: this.dropPreviewEffect.of({ text, place }) });
   }
 
+  /**
+   * Whether a point of the page is on the text shown by `showDropPreview()`:
+   * in the band of lines it takes up.
+   */
+  isOnDropPreview(x: number, y: number): boolean {
+    const shown = this.editorView?.dom.querySelector(".morphic-drop-preview");
+    if (!shown) return false;
+    const band = shown.getBoundingClientRect();
+    const all = this.editorView!.dom.getBoundingClientRect();
+    return band.height > 0 && y >= band.top && y < band.bottom && x >= all.left && x < all.right;
+  }
+
   /** Take the text shown by `showDropPreview()` away. */
   hideDropPreview(): void {
     if (!this.editorView || !this.dropPreviewEffect) return;

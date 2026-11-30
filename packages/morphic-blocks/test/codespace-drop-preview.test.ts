@@ -195,18 +195,48 @@ describe("a tile let go over a codespace", () => {
     expect(script()).toBe("loop {\n  say();\n  show([VALUE]);\n}");
   });
 
-  test("is read in the code as it is: the text shown is taken away before the point is read", async () => {
+  test("a text on lines of its own stays while the pointer is read: a line is where it is seen", async () => {
     const { editor, dragOver, preview } = await setUp("say();\nloop {\n  say();\n}");
     await dragOver("show", { line: 3, lowerHalf: true });
     expect(preview()).not.toBeNull();
 
-    // The text shown has pushed the code down; read with it, the point would be another line.
+    // Taken away for the reading, the lines after it would jump up under the pointer.
     const shownWhileRead: boolean[] = [];
     editor.getLineAtCoords = () => {
       shownWhileRead.push(preview() !== null);
       return 3;
     };
     document.querySelector('[data-block-type="show"]')!.dispatchEvent(pointer("pointermove", 301, 41));
+    await frame();
+
+    expect(shownWhileRead).toEqual([true]);
+    expect(preview()).not.toBeNull();
+  });
+
+  test("keeps its place while the pointer is on the text shown", async () => {
+    const { editor, dragOver, lines } = await setUp("say();\nloop {\n  say();\n}");
+    await dragOver("show", { line: 1 });
+    expect(lines()).toEqual(["show([VALUE]);", "say();", "loop {", "  say();", "}"]);
+
+    // The text has pushed the code down: under the pointer is the text now, whatever line was there.
+    editor.isOnDropPreview = () => true;
+    await dragOver("show", { line: 4, lowerHalf: true });
+
+    expect(lines()).toEqual(["show([VALUE]);", "say();", "loop {", "  say();", "}"]);
+  });
+
+  test("a text inside a line is taken away while the pointer is read", async () => {
+    const { editor, dragOver, preview } = await setUp("show(5);");
+    await dragOver("seven", { line: 1, char: 5 });
+    expect(preview()?.classList.contains("morphic-drop-preview-value")).toBe(true);
+
+    // It can be shorter than what it stands for: the pointer would be past the line's end.
+    const shownWhileRead: boolean[] = [];
+    editor.getLineAtCoords = () => {
+      shownWhileRead.push(preview() !== null);
+      return 1;
+    };
+    document.querySelector('[data-block-type="seven"]')!.dispatchEvent(pointer("pointermove", 301, 41));
     await frame();
 
     expect(shownWhileRead).toEqual([false]);
