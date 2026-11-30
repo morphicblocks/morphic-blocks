@@ -32,9 +32,12 @@ export interface TileDropTarget {
   takes?: () => boolean;
   /**
    * The tile is over the target at this point. `text` is the block as the
-   * target's code element writes it, for a target that shows text.
+   * target's code element writes it, for a target that shows text. Such a
+   * target says whether it shows the text at the block's place: `true`, and
+   * the text beside the pointer is not shown as well; `false`, and the target
+   * takes the block, but not at this spot (`morphic-drag-no-place`).
    */
-  over?(x: number, y: number, blockType: string, text?: string): void;
+  over?(x: number, y: number, blockType: string, text?: string): boolean | void;
   /** The tile left the target or the drag ended. */
   leave?(): void;
   drop(blockType: string, x: number, y: number): void;

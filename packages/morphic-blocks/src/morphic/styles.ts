@@ -210,6 +210,8 @@ export function ensureCodeDragStyles(): void {
       ":where(.morphic-grip-marker) { cursor: grab; }",
       ":where(.morphic-grip-marker:active) { cursor: grabbing; }",
       ":where(.morphic-drag-refused) { cursor: not-allowed; }",
+      // The codespace takes the block, but not at this spot.
+      ":where(.morphic-drag-no-place) { cursor: not-allowed; }",
     ].join("\n"),
   );
 }
@@ -238,8 +240,9 @@ export function ensureToolboxScrollStyles(): void {
       `${hidden}.morphic-toolbox-more-above.morphic-toolbox-more-below) { ${fade("linear-gradient(transparent, #000 2rem, #000 calc(100% - 2rem), transparent)")} }`,
       // A fade also hides what reaches past the toolbox: the tile that is dragged out of it.
       `:where(.morphic-toolbox-dragging) { ${fade("none")} }`,
-      // A tile held over a view that takes none.
+      // A tile held over a view that takes none, or over a spot of a codespace that takes none.
       `:where(.morphic-drag-refused) { cursor: not-allowed; }`,
+      `:where(.morphic-drag-no-place) { cursor: not-allowed; }`,
     ].join("\n"),
   );
 }

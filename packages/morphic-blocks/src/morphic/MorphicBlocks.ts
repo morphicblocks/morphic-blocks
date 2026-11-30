@@ -1756,6 +1756,8 @@ export class MorphicBlocks extends EventTarget {
     const moveThreshold = 3;
     const MOVE_TEXT_OFFSET = 12;
     const REFUSED = "morphic-drag-refused";
+    // The codespace takes the block, but not at this spot.
+    const NO_PLACE = "morphic-drag-no-place";
 
     // Right-click is `button === 2`. macOS also issues `button === 0` with
     // `ctrlKey === true` for Ctrl+click — the canonical "secondary click"
@@ -1797,8 +1799,16 @@ export class MorphicBlocks extends EventTarget {
         move.refused = undefined;
         move.grip?.classList.remove(REFUSED);
         showDropAt(x, y, heldBlock(move.sourceId));
+        // The text at its place says it all; beside the pointer it would lie
+        // over that text. Where the block would not go, it is back, and the
+        // grip says that this spot takes none.
+        const placed = shownDrop !== null;
+        if (move.text) move.text.style.visibility = placed ? "hidden" : "";
+        move.grip?.classList.toggle(NO_PLACE, !placed);
         return;
       }
+      if (move.text) move.text.style.visibility = "";
+      move.grip?.classList.remove(NO_PLACE);
       // Another view takes no block from this one, and says so.
       const other = hit?.closest(".morphic-view") ?? undefined;
       if (other !== move.refused) {
@@ -1844,7 +1854,7 @@ export class MorphicBlocks extends EventTarget {
       state.text?.remove();
       state.layer?.remove();
       state.refused?.classList.remove(REFUSED);
-      state.grip?.classList.remove(REFUSED);
+      state.grip?.classList.remove(REFUSED, NO_PLACE);
       if (state.grip && state.pointerId !== undefined && state.grip.hasPointerCapture?.(state.pointerId)) {
         state.grip.releasePointerCapture(state.pointerId);
       }
@@ -1949,7 +1959,11 @@ export class MorphicBlocks extends EventTarget {
     const tileTarget: TileDropTarget = {
       element: container,
       preview: () => this.tileTextLook(container, element()),
-      over: (x, y, blockType, text) => showDropAt(x, y, text === undefined ? undefined : heldTile(blockType, text)),
+      over: (x, y, blockType, text) => {
+        showDropAt(x, y, text === undefined ? undefined : heldTile(blockType, text));
+        // Whether the block's text stands at its place: the tile's own text is then in the way.
+        return text === undefined ? undefined : shownDrop !== null;
+      },
       leave: hideDrop,
       drop: (blockType, x, y) => dropAt(x, y, blockType),
     };

@@ -243,6 +243,31 @@ describe("a tile let go over a codespace", () => {
     expect(preview()).not.toBeNull();
   });
 
+  test("the text beside the pointer is not shown as well while the text stands at its place", async () => {
+    const { dragOver, tile } = await setUp("loop {\n  say();\n}");
+    const beside = () => document.querySelector<HTMLElement>(".morphic-drag-text")!;
+
+    await dragOver("say", { line: 2, lowerHalf: true });
+    expect(beside().style.visibility).toBe("hidden");
+    expect(tile("say").classList.contains("morphic-drag-no-place")).toBe(false);
+  });
+
+  test("where the block would not go, the text beside the pointer shows, and the tile says that the spot takes none", async () => {
+    const { dragOver, letGo, preview, tile } = await setUp("loop {\n  say();\n}");
+    const beside = () => document.querySelector<HTMLElement>(".morphic-drag-text")!;
+
+    // A value is no line in a body.
+    await dragOver("seven", { line: 2, lowerHalf: true });
+    expect(preview()).toBeNull();
+    expect(beside().style.visibility).toBe("");
+    expect(tile("seven").classList.contains("morphic-drag-no-place")).toBe(true);
+    // The codespace itself takes tiles.
+    expect(document.querySelector(".morphic-drag-refused")).toBeNull();
+
+    await letGo("seven");
+    expect(tile("seven").classList.contains("morphic-drag-no-place")).toBe(false);
+  });
+
   test("follows the pointer to another place", async () => {
     const { dragOver, letGo, script } = await setUp("say();\nloop {\n  say();\n}");
 

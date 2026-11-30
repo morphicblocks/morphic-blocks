@@ -45,6 +45,8 @@ const LONG_PRESS_MS = 350;
 const VIEW_EDGE = 12;
 /** On the dragged tile and on the view under it, while that view takes no tile. */
 const DRAG_REFUSED_CLASS = "morphic-drag-refused";
+/** On the dragged tile while the view under it takes the tile, but not at this spot. */
+const DRAG_NO_PLACE_CLASS = "morphic-drag-no-place";
 
 /** Text as HTML with its tokens wrapped in the classes the codespace uses. */
 export function highlightedHtml(text: string, rules: MorphicHighlightDefinition): string {
@@ -652,7 +654,11 @@ export class MorphicToolboxCanvas {
           const look = target?.preview?.();
           write(typeof look === "object" ? look : undefined);
           ghost.style.visibility = look === "block" || written ? "hidden" : "";
-          target?.over?.(at.x, at.y, blockType, written?.holder.textContent ?? undefined);
+          const placed = target?.over?.(at.x, at.y, blockType, written?.holder.textContent ?? undefined);
+          // The text at its place says it all; beside the pointer it would
+          // lie over that text. Where the block would not go, it stays.
+          if (written) written.holder.style.visibility = placed === true ? "hidden" : "";
+          tile.classList.toggle(DRAG_NO_PLACE_CLASS, placed === false);
         });
       };
 
@@ -707,7 +713,7 @@ export class MorphicToolboxCanvas {
         try {
           if (target !== into) target?.leave?.();
         } finally {
-          tile.classList.remove(DRAG_REFUSED_CLASS);
+          tile.classList.remove(DRAG_REFUSED_CLASS, DRAG_NO_PLACE_CLASS);
           target?.element.classList.remove(DRAG_REFUSED_CLASS);
           write(undefined);
           ghost?.remove();

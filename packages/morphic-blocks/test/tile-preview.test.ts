@@ -536,6 +536,9 @@ describe("a tile dragged over a codespace", () => {
     expect(text()!.classList.contains("morphic-drag-text-script")).toBe(true);
     expect(text()!.querySelector(".morphic-tok-keyword")?.textContent).toBe("say");
     expect(ghost()!.style.visibility).toBe("hidden");
+    // The text stands at its place in the codespace, so it is not shown beside the pointer as well.
+    expect(codespaceContainer.querySelector(".morphic-drop-preview")?.textContent).toBe("say();");
+    expect(text()!.style.visibility).toBe("hidden");
   });
 
   test("becomes the tile again where it leaves the codespace", async () => {

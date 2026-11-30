@@ -146,12 +146,12 @@ describe("code moved by its grip", () => {
   });
 
   test("follows the pointer as its text, as the codespace writes it", async () => {
-    const { codespaceContainer, take, over, letGo, held } = await setUp("say();\nloop {\n  ask();\n}");
+    const { codespaceContainer, take, letGo, held } = await setUp("say();\nloop {\n  ask();\n}");
 
     take("loop");
-    over({ line: 1 });
 
     expect(held()?.textContent).toBe("loop {\n  ask();\n}");
+    expect(held()!.style.visibility).toBe("");
     expect(held()!.classList.contains("morphic-drag-text-script")).toBe(true);
     // In a layer inside the codespace, so the codespace's styles reach it.
     expect(held()!.parentElement!.classList.contains("morphic-drag-layer")).toBe(true);
@@ -172,6 +172,17 @@ describe("code moved by its grip", () => {
     expect(preview()!.classList.contains("morphic-drop-indicator-above")).toBe(true);
     // What is shown is no text of the program.
     expect(editor.editorView.state.doc.toString().trim()).toBe("say();\nask();");
+  });
+
+  test("is not shown beside the pointer as well while it stands at its place", async () => {
+    const { take, over, preview, held } = await setUp("say();\nask();");
+    const { grip } = take("say");
+
+    over({ line: 2, lowerHalf: true });
+
+    expect(preview()).not.toBeNull();
+    expect(held()!.style.visibility).toBe("hidden");
+    expect(grip.classList.contains("morphic-drag-no-place")).toBe(false);
   });
 
   test("is indented as its new place is", async () => {
@@ -221,6 +232,24 @@ describe("code moved by its grip", () => {
     over({ line: 1, char: 5 });
 
     expect(preview()).toBeNull();
+  });
+
+  test("where it would not go, its text is back beside the pointer, and the grip says that the spot takes none", async () => {
+    const { codespaceContainer, take, over, letGo, held } = await setUp("show(5);\nsay();");
+    const { grip } = take("say");
+    over({ line: 1, lowerHalf: true });
+    expect(held()!.style.visibility).toBe("hidden");
+
+    over({ line: 1, char: 5 });
+
+    expect(held()!.style.visibility).toBe("");
+    expect(grip.classList.contains("morphic-drag-no-place")).toBe(true);
+    // The codespace itself takes the block: it is not the view that refuses.
+    expect(codespaceContainer.classList.contains("morphic-drag-refused")).toBe(false);
+    expect(grip.classList.contains("morphic-drag-refused")).toBe(false);
+
+    letGo();
+    expect(grip.classList.contains("morphic-drag-no-place")).toBe(false);
   });
 
   test("let go, goes where its text was shown", async () => {
