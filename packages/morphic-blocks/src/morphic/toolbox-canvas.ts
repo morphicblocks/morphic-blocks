@@ -47,7 +47,7 @@ const VIEW_EDGE = 12;
 const DRAG_REFUSED_CLASS = "morphic-drag-refused";
 
 /** Text as HTML with its tokens wrapped in the classes the codespace uses. */
-function highlightedHtml(text: string, rules: MorphicHighlightDefinition): string {
+export function highlightedHtml(text: string, rules: MorphicHighlightDefinition): string {
   const matchTokens = tokenMatcher(rules);
   const escape = (value: string) =>
     value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");

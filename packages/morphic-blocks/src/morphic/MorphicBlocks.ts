@@ -19,7 +19,7 @@ import {
   restoreFieldValues,
   type MorphicManagedBlock,
 } from "./block-view";
-import { BLOCK_ID_DRAG_KEY, MorphicCodeEditor, getActiveGripDragSourceId, setActiveGripDragSourceId, type DropPreviewPlace } from "./code-editor";
+import { MorphicCodeEditor, getActiveGripDragSourceId, setActiveGripDragSourceId, type DropPreviewPlace } from "./code-editor";
 import { resolveBlocklyType, toBlocklyType, toCleanId } from "./block-namespace";
 import { declaredNamesAt, keepNamesOf, keepReferencesInStep, parseReferenceTarget } from "./dropdown-fields";
 import { generateJavaScriptFromWorkspace, generateJavaScriptWithMetadataFromWorkspace } from "./codegen";
@@ -34,10 +34,10 @@ import { formatValue } from "./value-format";
 import { loadRepeatState, repeatCount, repeatInputName, repeatingSlots, saveRepeatState, setRepeatCount, slotOfInput } from "./repeat-slots";
 import { enforceStrictSlots } from "./strict-slots";
 import { parseTextToBlocks, parseValueToBlocks } from "./text-to-blocks";
-import { MorphicStyleManager, type MorphicModeStyle } from "./styles";
+import { MorphicStyleManager, ensureDragTextStyles, type MorphicModeStyle } from "./styles";
 import { toModeClassToken } from "./template";
-import { saveProgram, workspaceDropTarget, type TileDropTarget, type TileTextPreview } from "./tile-drop";
-import { MorphicToolboxCanvas } from "./toolbox-canvas";
+import { openDragLayer, saveProgram, workspaceDropTarget, type TileDropTarget, type TileTextPreview } from "./tile-drop";
+import { MorphicToolboxCanvas, highlightedHtml } from "./toolbox-canvas";
 import { NUMBER_TEXT, watchTypedValues, type TypedValueTaker } from "./typed-values";
 import { buildToolboxDefinition } from "./toolbox";
 import { resolveBlockSets } from "./block-sets";
@@ -229,6 +229,22 @@ const fallbackOwners = new Map<string, MorphicBlocks>();
  * block into the marker's input, and a shadow there breaks the drag. So a
  * marker drops its shadows the moment it becomes one.
  */
+/**
+ * A block's own part of a text, without the indent it has there: what the
+ * text writes for the block, for showing it at another place.
+ */
+function blockTextOf(text: string, metadata: ReadonlyMap<string, MorphicCodeBlockPosition>, blockId: string): string {
+  const range = metadata.get(blockId);
+  if (range?.startChar === undefined || range.endChar === undefined) return "";
+  const lineStart = text.lastIndexOf("\n", range.startChar - 1) + 1;
+  const indent = /^[ \t]*/.exec(text.slice(lineStart))?.[0] ?? "";
+  return text
+    .slice(range.startChar, range.endChar)
+    .split("\n")
+    .map((line, index) => (index > 0 && line.startsWith(indent) ? line.slice(indent.length) : line))
+    .join("\n");
+}
+
 function dropShadowsWhenMarker(block: Blockly.BlockSvg): void {
   const setInsertionMarker = block.setInsertionMarker;
   block.setInsertionMarker = function (this: Blockly.BlockSvg, insertionMarker: boolean) {
@@ -265,6 +281,12 @@ export class MorphicBlocks extends EventTarget {
   private codeEditor?: MorphicCodeEditor;
   /** Views added with `addView()`, beside the ones `mount()` sets up. */
   private readonly views = new Set<AddedView>();
+  /** Ends the move of code that is going on in the codespaces, if one is. */
+  private endCodeMove: (() => void) | undefined;
+  /** Takes away what each codespace shows for a drop. */
+  private readonly codeDropHiders = new Set<() => void>();
+  /** Starts the move of a block whose grip was pressed, per codespace. */
+  private readonly codeGrabbers = new WeakMap<MorphicCodeEditor, (blockId: string, press: PointerEvent, grip: HTMLElement) => void>();
   /** The mode of each added workspace, read when its blocks are built. */
   private readonly viewWorkspaceElements = new WeakMap<Blockly.Workspace, string>();
   /** Numbers added views that are not given a name. */
@@ -1112,15 +1134,7 @@ export class MorphicBlocks extends EventTarget {
     const { code: text, metadata } = view?.editor
       ? { code: view.editor.getValue(), metadata: view.editor.metadata }
       : this.generateElementText(view?.element ?? this.mountConfig?.workspaceElement);
-    const range = metadata.get(block.id);
-    if (range?.startChar === undefined || range.endChar === undefined) return "";
-    const lineStart = text.lastIndexOf("\n", range.startChar - 1) + 1;
-    const indent = /^[ \t]*/.exec(text.slice(lineStart))?.[0] ?? "";
-    return text
-      .slice(range.startChar, range.endChar)
-      .split("\n")
-      .map((line, index) => (index > 0 && line.startsWith(indent) ? line.slice(indent.length) : line))
-      .join("\n");
+    return blockTextOf(text, metadata, block.id);
   }
 
   /**
@@ -1542,12 +1556,6 @@ export class MorphicBlocks extends EventTarget {
     workspace: Blockly.WorkspaceSvg,
     element: () => string,
   ): () => void {
-    const isCodespaceDrag = (e: DragEvent): boolean => {
-      const types = e.dataTransfer?.types;
-      if (!types) return false;
-      return types.includes(BLOCK_ID_DRAG_KEY);
-    };
-
     type CodespaceDrop = NonNullable<ReturnType<MorphicBlocks["computeCodespaceDrop"]>>;
     // The drop a tile's text is shown at: the tile let go goes there.
     let shownDrop: CodespaceDrop | null = null;
@@ -1585,29 +1593,39 @@ export class MorphicBlocks extends EventTarget {
       return fit;
     };
 
+    /** What is dragged: its text as this view writes it, and the drop as it would happen. */
+    type Held = { text: string; fit: (aimed: CodespaceDrop) => CodespaceDrop | null };
+    const heldTile = (blockType: string, text: string): Held => ({ text, fit: (aimed) => fitFor(blockType, aimed) });
+    /** A block that is moved; `undefined` where this view writes nothing for it. */
+    const heldBlock = (blockId: string | undefined): Held | undefined => {
+      const block = blockId ? (workspace.getBlockById(blockId) as Blockly.BlockSvg | null) : null;
+      const text = block ? blockTextOf(editor.getValue(), editor.metadata, block.id) : "";
+      return block && text ? { text, fit: (aimed) => this.fitOrLoose(workspace, block, aimed) } : undefined;
+    };
+
     /**
-     * Show where a drop at a point would go: for a tile, whose text is known,
-     * the text itself where it would stand, and nothing where the block
-     * would not go; else a line or an outline.
+     * Show where a drop at a point would go: the text of what is held where
+     * it would stand, with the line that marks the place, and nothing where
+     * it would not go. Without a text, only the line or an outline.
      */
-    const showDropAt = (x: number, y: number, tile?: { blockType: string; text: string }) => {
+    const showDropAt = (x: number, y: number, held?: Held) => {
       // The text shown moves the code around it. The point is read in the
       // code as it is, without that text: else the place would change under
       // a pointer that stays where it is, and the drop would go elsewhere.
       if (shownDrop) editor.hideDropPreview();
       const aimed = this.computeCodespaceDrop(editor, x, y);
-      const drop = aimed && tile ? fitFor(tile.blockType, aimed) : aimed;
+      const drop = aimed && held ? held.fit(aimed) : aimed;
       if (!drop) {
         const kept = asked;
         hideDrop();
         asked = kept;
         return;
       }
-      if (tile) {
+      if (held) {
         shownDrop = drop;
         editor.hideDropIndicator();
         editor.hideValueSlotHighlight();
-        editor.showDropPreview(tile.text, this.dropPreviewPlace(editor, drop));
+        editor.showDropPreview(held.text, this.dropPreviewPlace(editor, drop));
         return;
       }
       if (drop.indicator.kind === "line") {
@@ -1619,62 +1637,33 @@ export class MorphicBlocks extends EventTarget {
       }
     };
 
-    const onDragOver = (e: DragEvent) => {
-      if (!isCodespaceDrag(e)) return;
-      e.preventDefault();
-      showDropAt(e.clientX, e.clientY);
-    };
-
-    const onDragLeave = (e: DragEvent) => {
-      const next = e.relatedTarget as Node | null;
-      if (next && container.contains(next)) return;
-      hideDrop();
-    };
-
-    const onDrop = (e: DragEvent) => {
-      if (!isCodespaceDrag(e)) return;
-      e.preventDefault();
-      dropAt(e.clientX, e.clientY, undefined, e.dataTransfer?.getData(BLOCK_ID_DRAG_KEY));
-    };
-
-    /** Drop a new block from a tile, or move the block with `sourceId`. */
-    const dropAt = (x: number, y: number, blockType?: string, sourceId?: string) => {
-      // A tile goes where its text was shown; the code has to be back in its
-      // place before a point of the page is read as a place in it.
-      const shown = blockType ? shownDrop : null;
+    /** Drop a new block from a tile. */
+    const dropAt = (x: number, y: number, blockType: string) => {
+      // What is dropped goes where its text was shown; the code has to be
+      // back in its place before a point of the page is read as a place in it.
+      const shown = shownDrop;
       hideDrop();
       const aimed = shown ?? this.computeCodespaceDrop(editor, x, y);
       if (!aimed) return;
 
-      let block: Blockly.BlockSvg | null = null;
-      if (blockType) {
-        block = workspace.newBlock(resolveBlocklyType(blockType, this.definitions)) as Blockly.BlockSvg;
-        // Placed before it is drawn: drawn first at 0,0, Blockly would push
-        // blocks there out of its way.
-        this.placeOrphanBelowTops(block);
-        block.initSvg();
-        block.render();
-      } else if (sourceId) {
-        block = workspace.getBlockById(sourceId) as Blockly.BlockSvg | null;
-        if (!block) return;
-      } else {
-        return;
-      }
+      const block = workspace.newBlock(resolveBlocklyType(blockType, this.definitions)) as Blockly.BlockSvg;
+      // Placed before it is drawn: drawn first at 0,0, Blockly would push
+      // blocks there out of its way.
+      this.placeOrphanBelowTops(block);
+      block.initSvg();
+      block.render();
 
       // A drop that does not fit changes nothing, like in the workspace; in a
       // top level chain the block lands as its own stack instead.
       const drop = this.fitOrLoose(workspace, block, aimed);
       if (!drop) {
-        if (blockType) block.dispose(false);
+        block.dispose(false);
         return;
       }
 
       let placed = false;
       Blockly.Events.setGroup(true);
       try {
-        // The block moves alone: the blocks after it stay, also when it was
-        // the first of its stack and nothing holds it.
-        if (sourceId) block.unplug(true);
         if (drop.target.kind === "top") {
           this.placeAtTopIndex(workspace, block, drop.target.index);
           placed = true;
@@ -1702,41 +1691,49 @@ export class MorphicBlocks extends EventTarget {
               placed = this.connectIntoValueSlot(block, parent, drop.target.inputName);
             }
           }
-          // A newly-created toolbox block that couldn't connect would orphan at
-          // workspace origin; dispose it so a rejected drop leaves no trace.
-          if (!placed && blockType) {
-            block.dispose(false);
-          }
+          // A block that could not connect would lie loose at the workspace's
+          // origin; it goes, so a refused drop leaves no trace.
+          if (!placed) block.dispose(false);
         }
       } finally {
         Blockly.Events.setGroup(false);
       }
-      // A grip-dragged block that didn't land anywhere connected still belongs
-      // on the workspace — Blockly's "moved a block somewhere invalid" lands
-      // it on the canvas. Push it below the current last top block so it
-      // shows up as a fresh row instead of overlapping its old parent slot.
+      // A block that connected nowhere goes below the last stack, as a row
+      // of its own.
       if (!placed && block.workspace && !block.getParent()) {
         this.placeOrphanBelowTops(block);
       }
       Blockly.svgResize(workspace);
     };
 
-    // ── Right-click drag ──
-    // Left-click on a value text always opens the inline editor (Phase 1) —
-    // no drag affordance is layered onto the text itself. To MOVE a block
-    // (drag it out of its slot, move it between slots, send it to top
-    // level), the user holds the RIGHT mouse button and drags. This avoids
-    // the click-vs-drag race that otherwise steals the edit gesture, and
-    // matches the user's preference for a clean separation between "edit"
-    // and "move".
-    let rightDrag: {
+    // ── Moving a block ──
+    // A block is moved by its grip, with the mouse, a finger, or a pen, or
+    // from its text with the right mouse button (a left click on the text
+    // edits it, so moving and editing never compete for the same press).
+    // Both are one drag of our own: the block's text follows the pointer,
+    // its place shows in this codespace, and it goes there when it is let
+    // go. The block stays in this codespace, as a block stays in its
+    // workspace; another view shows that it takes none.
+    let move: {
       sourceId: string;
+      /** The pointer that moves the block; unknown for a press of the right mouse button. */
+      pointerId?: number;
       startX: number;
       startY: number;
       dragging: boolean;
+      grip?: HTMLElement;
+      /** The block's text beside the pointer, and the layer it sits in. */
+      text?: HTMLElement;
+      layer?: HTMLElement;
+      /** Where the text's own coordinates start. */
+      origin: { x: number; y: number };
+      /** The other view the pointer is over. */
+      refused?: Element;
     } | null = null;
 
     const moveThreshold = 3;
+    const MOVE_TEXT_OFFSET = 12;
+    const REFUSED = "morphic-drag-refused";
 
     // Right-click is `button === 2`. macOS also issues `button === 0` with
     // `ctrlKey === true` for Ctrl+click — the canonical "secondary click"
@@ -1744,44 +1741,127 @@ export class MorphicBlocks extends EventTarget {
     const isSecondaryClick = (e: MouseEvent) =>
       e.button === 2 || (e.button === 0 && e.ctrlKey);
 
-    const onRightMove = (e: MouseEvent) => {
-      if (!rightDrag) return;
-      if (!rightDrag.dragging) {
-        const dx = Math.abs(e.clientX - rightDrag.startX);
-        const dy = Math.abs(e.clientY - rightDrag.startY);
-        if (dx + dy < moveThreshold) return;
-        rightDrag.dragging = true;
-      }
-      const drop = this.computeCodespaceDrop(editor, e.clientX, e.clientY);
-      if (!drop) {
-        editor.hideDropIndicator();
-        editor.hideValueSlotHighlight();
-        return;
-      }
-      if (drop.indicator.kind === "line") {
-        editor.showDropIndicator(drop.indicator.line, drop.indicator.position);
-        editor.hideValueSlotHighlight();
-      } else {
-        editor.showValueSlotHighlight(drop.indicator.from, drop.indicator.to);
-        editor.hideDropIndicator();
-      }
+    /** The block's text as this view writes it, to follow the pointer. */
+    const showMoveText = () => {
+      if (!move) return;
+      const text = blockTextOf(editor.getValue(), editor.metadata, move.sourceId);
+      if (!text) return;
+      const name = element();
+      const holder = document.createElement("div");
+      holder.className = `morphic-drag-text morphic-drag-text-${toModeClassToken(name)}`;
+      Object.assign(holder.style, { position: "fixed", left: "0", top: "0", margin: "0", pointerEvents: "none", zIndex: "2147483647" });
+      const rules = this.highlightRulesFor(name);
+      ensureDragTextStyles(name, rules?.colors);
+      if (rules) holder.innerHTML = highlightedHtml(text, rules);
+      else holder.textContent = text;
+      const font = this.tileTextLook(container, name).font;
+      if (font) holder.style.setProperty("--morphic-drag-text-font", font);
+      // Inside the codespace, so its styles reach the text, and on top of the page.
+      move.layer = openDragLayer(container).layer;
+      move.layer.appendChild(holder);
+      const at = holder.getBoundingClientRect();
+      move.origin = { x: at.left, y: at.top };
+      move.text = holder;
     };
 
-    const onRightUp = (e: MouseEvent) => {
-      window.removeEventListener("mousemove", onRightMove);
-      window.removeEventListener("mouseup", onRightUp);
-      editor.hideDropIndicator();
-      editor.hideValueSlotHighlight();
-      const state = rightDrag;
-      rightDrag = null;
+    const followMove = (x: number, y: number) => {
+      if (!move) return;
+      if (move.text) {
+        move.text.style.transform = `translate(${x - move.origin.x + MOVE_TEXT_OFFSET}px, ${y - move.origin.y + MOVE_TEXT_OFFSET}px)`;
+      }
+      const hit = document.elementFromPoint(x, y);
+      if (hit && container.contains(hit)) {
+        move.refused?.classList.remove(REFUSED);
+        move.refused = undefined;
+        move.grip?.classList.remove(REFUSED);
+        showDropAt(x, y, heldBlock(move.sourceId));
+        return;
+      }
+      // Another view takes no block from this one, and says so.
+      const other = hit?.closest(".morphic-view") ?? undefined;
+      if (other !== move.refused) {
+        move.refused?.classList.remove(REFUSED);
+        other?.classList.add(REFUSED);
+        move.refused = other;
+      }
+      // The grip holds the pointer, so the cursor is the grip's.
+      move.grip?.classList.toggle(REFUSED, !!other);
+      if (shownDrop) hideDrop();
+    };
+
+    const onMoveMove = (e: PointerEvent) => {
+      if (!move || (move.pointerId !== undefined && e.pointerId !== move.pointerId)) return;
+      // Nothing presses any more: let go where the page was not told.
+      if (e.buttons === 0) {
+        endMove(false);
+        return;
+      }
+      if (!move.dragging) {
+        const dx = Math.abs(e.clientX - move.startX);
+        const dy = Math.abs(e.clientY - move.startY);
+        if (dx + dy < moveThreshold) return;
+        move.dragging = true;
+        // Before the block's text leaves its place.
+        showMoveText();
+        this.beginCodeMove(move.sourceId);
+      }
+      followMove(e.clientX, e.clientY);
+    };
+
+    const endMove = (drop: boolean, x = 0, y = 0) => {
+      const state = move;
+      if (!state) return;
+      move = null;
+      window.removeEventListener("pointermove", onMoveMove, true);
+      window.removeEventListener("pointerup", onMoveUp, true);
+      window.removeEventListener("pointercancel", onMoveUp, true);
+      window.removeEventListener("keydown", onMoveKey, true);
+      // The block goes where its text was shown.
+      const shown = shownDrop;
+      hideDrop();
+      state.text?.remove();
+      state.layer?.remove();
+      state.refused?.classList.remove(REFUSED);
+      state.grip?.classList.remove(REFUSED);
+      if (state.grip && state.pointerId !== undefined && state.grip.hasPointerCapture?.(state.pointerId)) {
+        state.grip.releasePointerCapture(state.pointerId);
+      }
       setActiveGripDragSourceId(undefined);
-      if (!state?.dragging) return;
-      const drop = this.computeCodespaceDrop(editor, e.clientX, e.clientY);
+      if (!state.dragging) return;
+      this.endCodeMove?.();
       if (!drop) return;
+      const hit = document.elementFromPoint(x, y);
+      const aimed = shown ?? (hit && container.contains(hit) ? this.computeCodespaceDrop(editor, x, y) : null);
+      if (!aimed) return;
       const block = workspace.getBlockById(state.sourceId) as Blockly.BlockSvg | null;
       if (!block) return;
-      this.applyRightDragMove(workspace, block, drop);
+      this.applyRightDragMove(workspace, block, aimed);
     };
+    const onMoveUp = (e: PointerEvent) => {
+      if (!move || (move.pointerId !== undefined && e.pointerId !== move.pointerId)) return;
+      endMove(e.type === "pointerup", e.clientX, e.clientY);
+    };
+    const onMoveKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") endMove(false);
+    };
+
+    /** A press that may become a move: on a grip, or with the right button on a block's text. */
+    const startMove = (sourceId: string, press: MouseEvent, grip?: HTMLElement) => {
+      // One whose end never arrived ends where the next one starts.
+      endMove(false);
+      const pointerId = grip ? (press as PointerEvent).pointerId : undefined;
+      move = { sourceId, pointerId, startX: press.clientX, startY: press.clientY, dragging: false, grip, origin: { x: 0, y: 0 } };
+      setActiveGripDragSourceId(sourceId);
+      // The grip holds the pointer, so its cursor shows all the way. The move
+      // itself listens on the window: a browser can take the pointer away
+      // without a word.
+      if (grip && pointerId !== undefined) grip.setPointerCapture?.(pointerId);
+      window.addEventListener("pointermove", onMoveMove, true);
+      window.addEventListener("pointerup", onMoveUp, true);
+      window.addEventListener("pointercancel", onMoveUp, true);
+      window.addEventListener("keydown", onMoveKey, true);
+    };
+    this.codeGrabbers.set(editor, startMove);
 
     const onMouseDown = (e: MouseEvent) => {
       if (!isSecondaryClick(e)) return;
@@ -1795,15 +1875,7 @@ export class MorphicBlocks extends EventTarget {
       // the cursor get highlighted during the drag.
       e.preventDefault();
       e.stopPropagation();
-      rightDrag = {
-        sourceId: block.id,
-        startX: e.clientX,
-        startY: e.clientY,
-        dragging: false,
-      };
-      setActiveGripDragSourceId(block.id);
-      window.addEventListener("mousemove", onRightMove);
-      window.addEventListener("mouseup", onRightUp);
+      startMove(block.id, e);
     };
 
     // Suppress the browser context menu inside the codespace — right-click is
@@ -1821,10 +1893,9 @@ export class MorphicBlocks extends EventTarget {
     //      or the whole `for` loop, not just the digit). Falls back to the
     //      innermost block when no non-atomic ancestor contains the cursor
     //      (e.g. a top-level orphan number).
-    // Both are suppressed while a right-click drag is in flight — the drop
-    // indicators take over then.
+    // Both are off while a block is moved: its place is shown then.
     const onHoverMove = (e: MouseEvent) => {
-      if (rightDrag) return;
+      if (move) return;
       const charOffset = editor.charAtCoords(e.clientX, e.clientY);
       if (charOffset === null || charOffset === undefined) {
         editor.setHoverHighlight(null);
@@ -1856,15 +1927,13 @@ export class MorphicBlocks extends EventTarget {
     const tileTarget: TileDropTarget = {
       element: container,
       preview: () => this.tileTextLook(container, element()),
-      over: (x, y, blockType, text) => showDropAt(x, y, text === undefined ? undefined : { blockType, text }),
+      over: (x, y, blockType, text) => showDropAt(x, y, text === undefined ? undefined : heldTile(blockType, text)),
       leave: hideDrop,
       drop: (blockType, x, y) => dropAt(x, y, blockType),
     };
     this.tileDropTargets.add(tileTarget);
+    this.codeDropHiders.add(hideDrop);
 
-    container.addEventListener("dragover", onDragOver);
-    container.addEventListener("dragleave", onDragLeave);
-    container.addEventListener("drop", onDrop);
     container.addEventListener("mousedown", onMouseDown, true);
     container.addEventListener("contextmenu", onContextMenu);
     container.addEventListener("mousemove", onHoverMove);
@@ -1872,16 +1941,43 @@ export class MorphicBlocks extends EventTarget {
 
     return () => {
       this.tileDropTargets.delete(tileTarget);
-      container.removeEventListener("dragover", onDragOver);
-      container.removeEventListener("dragleave", onDragLeave);
-      container.removeEventListener("drop", onDrop);
+      this.codeDropHiders.delete(hideDrop);
+      endMove(false);
+      this.codeGrabbers.delete(editor);
       container.removeEventListener("mousedown", onMouseDown, true);
       container.removeEventListener("contextmenu", onContextMenu);
       container.removeEventListener("mousemove", onHoverMove);
       container.removeEventListener("mouseleave", onHoverLeave);
-      window.removeEventListener("mousemove", onRightMove);
-      window.removeEventListener("mouseup", onRightUp);
     };
+  }
+
+  /**
+   * Code starts to move in a codespace: in every codespace the block's text
+   * leaves its place, as a block that is dragged leaves its place on a
+   * workspace; where it would go shows only in the codespace it is moved in.
+   */
+  private beginCodeMove(blockId: string): void {
+    this.endCodeMove?.();
+    const block = this.workspace?.getBlockById(blockId);
+    if (!block) return;
+    // A value in a slot is part of a line; any other block has lines of its own.
+    const inLine = !!block.outputConnection && !!block.getParent();
+    const editors: MorphicCodeEditor[] = [];
+    for (const view of this.views) {
+      const at = view.editor?.metadata.get(blockId);
+      if (!view.editor || !at) continue;
+      if (!inLine) view.editor.setDragSource({ lines: { from: at.startLine, to: at.endLine } });
+      else if (at.startChar !== undefined && at.endChar !== undefined) view.editor.setDragSource({ range: { from: at.startChar, to: at.endChar } });
+      else continue;
+      editors.push(view.editor);
+    }
+    const end = () => {
+      if (this.endCodeMove !== end) return;
+      this.endCodeMove = undefined;
+      for (const editor of editors) editor.setDragSource(null);
+      for (const hide of this.codeDropHiders) hide();
+    };
+    this.endCodeMove = end;
   }
 
   /** What a held tile shows over a codespace: the block as the view writes it, in the view's font. */
@@ -2718,6 +2814,8 @@ export class MorphicBlocks extends EventTarget {
               deleteButtons: options.delete?.lineButtons,
               deleteKeys: options.delete?.keys,
               canDragBlock: (blockId: string) => this.canMoveInCodespace(blockId),
+              onBlockGrab: (blockId: string, press: PointerEvent, grip: HTMLElement) =>
+                this.codeGrabbers.get(editor)?.(blockId, press, grip),
               onPlaceholderApply: (edit: MorphicPlaceholderEditTarget, value: string) =>
                 this.applyPlaceholderEdit(edit, value, view),
               onValueApply: (slot: { parentBlockId: string; inputName: string }, text: string) =>

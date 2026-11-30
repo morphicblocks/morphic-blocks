@@ -1094,11 +1094,12 @@ export interface MorphicCodeEditorOptions {
   deleteKeys?: boolean;
   /**
    * If provided, a "grip" gutter (⋮⋮) appears on the start line of every block
-   * id for which this returns `true`. Mousedown on the grip starts an HTML5
-   * drag whose data transfer includes `morphic/block-id` set to the block id —
-   * the host can then handle the drop (e.g. reorder).
+   * id for which this returns `true`. A press on a grip goes to `onBlockGrab`,
+   * and the host moves the block.
    */
   canDragBlock?: (blockId: string) => boolean;
+  /** A grip was pressed, with the mouse's main button, a finger, or a pen. */
+  onBlockGrab?: (blockId: string, press: PointerEvent, grip: HTMLElement) => void;
   /**
    * Token-level syntax highlighting rules. When set, the editor installs a
    * CodeMirror `ViewPlugin` that emits `Decoration.mark` ranges for keywords,

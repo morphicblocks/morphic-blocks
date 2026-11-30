@@ -191,9 +191,10 @@ export function ensureRejectedValueStyles(): void {
 }
 
 /**
- * The line that marks where dragged code would go in a codespace, in the
- * colour of the view's theme. `:where()` gives the rules no weight, so any
- * rule of the app wins.
+ * Code that is dragged in a codespace: the line that marks its new place, in
+ * the colour of the view's theme, its old place, where its lines close up
+ * and a value fades, and the cursors of the grip. `:where()` gives the rules
+ * no weight, so any rule of the app wins.
  */
 export function ensureCodeDragStyles(): void {
   const line = "var(--morphic-drop-indicator, #5a86bc)";
@@ -202,6 +203,13 @@ export function ensureCodeDragStyles(): void {
     [
       `:where(.morphic-drop-indicator-above) { box-shadow: inset 0 2px 0 0 ${line}; }`,
       `:where(.morphic-drop-indicator-below) { box-shadow: inset 0 -2px 0 0 ${line}; }`,
+      ":where(.cm-line.morphic-drag-source) { height: 0; overflow: hidden; }",
+      ":where(.cm-gutterElement.morphic-drag-source) { overflow: hidden; visibility: hidden; }",
+      ":where(.morphic-drag-source-value) { opacity: 0.35; }",
+      // The grip a block is moved by, and the view that takes no block from another.
+      ":where(.morphic-grip-marker) { cursor: grab; }",
+      ":where(.morphic-grip-marker:active) { cursor: grabbing; }",
+      ":where(.morphic-drag-refused) { cursor: not-allowed; }",
     ].join("\n"),
   );
 }

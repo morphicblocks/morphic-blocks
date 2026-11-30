@@ -37,14 +37,16 @@ export type DropPreviewPlace =
   | { kind: "fill"; line: number }
   | { kind: "value"; from: number; to: number };
 
-/** Data-transfer key carrying a Blockly block id during a codespace drag. */
-export const BLOCK_ID_DRAG_KEY = "morphic/block-id";
+/**
+ * The place code is dragged away from: the lines of a block that has lines of
+ * its own (1-based, inclusive), or the characters of a value inside a line.
+ */
+export type DragSource = { lines: { from: number; to: number } } | { range: { from: number; to: number } };
 
 /**
- * Tracks the block id of the grip-marker currently being dragged. Set on
- * `dragstart`, cleared on `dragend`. Read during `dragover` / `drop` so the
- * host can exclude the source from drop-target resolution (otherwise dropping
- * on the source's own line resolves to a no-op).
+ * The block that is moved in a codespace right now. Read while a place for
+ * it is looked up, so the block itself is no place to go (a drop on its own
+ * line would else change nothing).
  */
 let activeGripDragSourceId: string | undefined;
 
@@ -67,7 +69,7 @@ function selectedLines(state: import("@codemirror/state").EditorState): { first:
 export function getActiveGripDragSourceId(): string | undefined {
   return activeGripDragSourceId;
 }
-/** Mark a block id as the active grip-drag source (e.g. from a placeholder-range drag). */
+/** Say which block is moved, or that none is any more. */
 export function setActiveGripDragSourceId(id: string | undefined): void {
   activeGripDragSourceId = id;
 }
@@ -623,6 +625,7 @@ export class MorphicCodeEditor {
   private repeatEffect?: StateEffectType<MorphicRepeatRange[]>;
   private dropIndicatorEffect?: StateEffectType<DropIndicator | null>;
   private dropPreviewEffect?: StateEffectType<{ text: string; place: DropPreviewPlace } | null>;
+  private dragSourceEffect?: StateEffectType<DragSource | null>;
   private valueSlotHighlightEffect?: StateEffectType<{ from: number; to: number } | null>;
   private hoverHighlightEffect?: StateEffectType<{ from: number; to: number } | null>;
   /** Hands the code view the line ranges of the groups of blocks. */
@@ -880,6 +883,7 @@ export class MorphicCodeEditor {
       ...this.buildGripExtensions(cmView, cmState, metadataEffect),
       ...this.buildDropIndicatorExtensions(cmView, cmState),
       ...this.buildDropPreviewExtensions(cmView, cmState),
+      ...this.buildDragSourceExtensions(cmView, cmState),
       ...this.buildValueSlotHighlightExtensions(cmView, cmState),
       ...this.buildHoverHighlightExtensions(cmView, cmState),
       ...this.buildGroupExtensions(cmView, cmState),
@@ -1062,6 +1066,7 @@ export class MorphicCodeEditor {
   ): Extension[] {
     const canDragBlock = this.options.canDragBlock;
     if (!canDragBlock) return [];
+    const onGrab = this.options.onBlockGrab;
 
     class GripMarker extends cmView.GutterMarker {
       constructor(public readonly blockId: string) {
@@ -1073,7 +1078,6 @@ export class MorphicCodeEditor {
       toDOM() {
         const el = document.createElement("span");
         el.textContent = "⠿";
-        el.draggable = true;
         el.className = "morphic-grip-marker";
         el.style.cssText = [
           "display: inline-flex",
@@ -1084,21 +1088,19 @@ export class MorphicCodeEditor {
           "margin: 0 2px",
           "font-size: 14px",
           "line-height: 1",
-          "cursor: grab",
           "user-select: none",
+          // A finger on the grip moves the block, not the page.
+          "touch-action: none",
           "transition: color 0.15s",
         ].join(";");
         const blockId = this.blockId;
-        el.addEventListener("dragstart", (e) => {
-          if (!e.dataTransfer) return;
-          e.dataTransfer.setData(BLOCK_ID_DRAG_KEY, blockId);
-          e.dataTransfer.effectAllowed = "move";
-          el.style.cursor = "grabbing";
-          activeGripDragSourceId = blockId;
-        });
-        el.addEventListener("dragend", () => {
-          el.style.cursor = "grab";
-          activeGripDragSourceId = undefined;
+        // The host moves the block. The browser's own drag and drop is not
+        // used: it shows one fixed picture all the way, no cursor of ours,
+        // and takes no finger.
+        el.addEventListener("pointerdown", (press) => {
+          if (!press.isPrimary || (press.pointerType === "mouse" && press.button !== 0)) return;
+          press.preventDefault();
+          onGrab?.(blockId, press, el);
         });
         return el;
       }
@@ -1299,6 +1301,70 @@ export class MorphicCodeEditor {
     });
 
     return [previewField, previewTheme];
+  }
+
+  /**
+   * The place code is dragged away from. The lines of a block close up, with
+   * their line numbers and markers, so the code reads as it would without the
+   * block; a value inside a line fades. Both are classes on what is there
+   * (`morphic-drag-source`, `morphic-drag-source-value`), nothing is taken out
+   * of the page: the grip that is dragged has to stay in it for the drag to
+   * go on. Gone with the next change of the text.
+   */
+  private buildDragSourceExtensions(
+    cmView: typeof import("@codemirror/view"),
+    cmState: typeof import("@codemirror/state"),
+  ): Extension[] {
+    const setSource = cmState.StateEffect.define<DragSource | null>();
+    this.dragSourceEffect = setSource as unknown as StateEffectType<DragSource | null>;
+
+    const gutterMark = new (class extends cmView.GutterMarker {
+      override elementClass = "morphic-drag-source";
+    })();
+    type Marks = {
+      text: import("@codemirror/view").DecorationSet;
+      gutter: import("@codemirror/state").RangeSet<import("@codemirror/view").GutterMarker>;
+    };
+    const none: Marks = { text: cmView.Decoration.none, gutter: cmState.RangeSet.empty };
+
+    const sourceField = cmState.StateField.define<Marks>({
+      create() {
+        return none;
+      },
+      update(marks, tr) {
+        for (const effect of tr.effects) {
+          if (!effect.is(setSource)) continue;
+          const source = effect.value;
+          if (!source) return none;
+          const doc = tr.state.doc;
+          if ("range" in source) {
+            const from = Math.max(0, Math.min(source.range.from, doc.length));
+            const to = Math.max(from, Math.min(source.range.to, doc.length));
+            if (from === to) return none;
+            return { text: cmView.Decoration.set([cmView.Decoration.mark({ class: "morphic-drag-source-value" }).range(from, to)]), gutter: cmState.RangeSet.empty };
+          }
+          const first = Math.max(1, Math.min(source.lines.from, doc.lines));
+          const last = Math.max(first, Math.min(source.lines.to, doc.lines));
+          const starts: number[] = [];
+          for (let line = first; line <= last; line++) starts.push(doc.line(line).from);
+          const lineMark = cmView.Decoration.line({ class: "morphic-drag-source" });
+          return {
+            text: cmView.Decoration.set(starts.map((from) => lineMark.range(from))),
+            gutter: cmState.RangeSet.of(starts.map((from) => gutterMark.range(from))),
+          };
+        }
+        if (!tr.changes.empty) return none;
+        return marks;
+      },
+      provide(field) {
+        return [
+          cmView.EditorView.decorations.from(field, (marks) => marks.text),
+          cmView.gutterLineClass.from(field, (marks) => marks.gutter),
+        ];
+      },
+    });
+
+    return [sourceField];
   }
 
   /**
@@ -1621,6 +1687,12 @@ export class MorphicCodeEditor {
   hideDropPreview(): void {
     if (!this.editorView || !this.dropPreviewEffect) return;
     this.editorView.dispatch({ effects: this.dropPreviewEffect.of(null) });
+  }
+
+  /** Mark the place code is dragged away from, or take the mark away (`null`). */
+  setDragSource(source: DragSource | null): void {
+    if (!this.editorView || !this.dragSourceEffect) return;
+    this.editorView.dispatch({ effects: this.dragSourceEffect.of(source) });
   }
 
   /** Outline the char range of the value slot the drop would land in. */
