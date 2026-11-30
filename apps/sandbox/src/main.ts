@@ -106,6 +106,7 @@ const editorThemeFor = (name: ThemeName) => {
       gutterBackground: "#0f1117",
       gutterForeground: "#5d677a",
       selectionBackground: "#264f78",
+      dropIndicator: "#55bdcb",
     };
   }
   if (name === "light") {
@@ -115,6 +116,7 @@ const editorThemeFor = (name: ThemeName) => {
       gutterBackground: "#e5e5e5",
       gutterForeground: "#666666",
       selectionBackground: "#55bdcb",
+      dropIndicator: "#00509b",
     };
   }
   return {
@@ -123,6 +125,7 @@ const editorThemeFor = (name: ThemeName) => {
     gutterBackground: "#f5efdc",
     gutterForeground: "#a59c80",
     selectionBackground: "#e0d9c2",
+    dropIndicator: "#8a6d3b",
   };
 };
 
