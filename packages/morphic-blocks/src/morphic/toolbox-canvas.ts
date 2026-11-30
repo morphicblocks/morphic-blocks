@@ -38,6 +38,11 @@ const MOUSE_DRAG_DISTANCE = 4;
 const DRAG_TEXT_OFFSET = 12;
 /** A press held this long, in milliseconds, starts a drag in any direction. */
 const LONG_PRESS_MS = 350;
+/**
+ * How far past a view's edge, in pixels, the view still counts as the one
+ * under the pointer once the pointer was over it.
+ */
+const VIEW_EDGE = 12;
 /** On the dragged tile and on the view under it, while that view takes no tile. */
 const DRAG_REFUSED_CLASS = "morphic-drag-refused";
 
@@ -512,6 +517,28 @@ export class MorphicToolboxCanvas {
   }
 
   /**
+   * The target for a dragged tile at a point, and the point in it. A view
+   * that was just left stays the target a little past its edge: views lie
+   * side by side with a divider between them, and there the tile would show
+   * as a tile again for a moment, or flicker when it is held on the line.
+   * Over the toolbox, or over another view, the old one is left at once.
+   */
+  private heldTargetAt(x: number, y: number, held: TileDropTarget | undefined): { target: TileDropTarget | undefined; x: number; y: number } {
+    const target = this.dropTargetAt(x, y);
+    if (target || !held) return { target, x, y };
+    const hit = document.elementFromPoint(x, y);
+    if (hit && this.container.contains(hit)) return { target, x, y };
+    const box = held.element.getBoundingClientRect();
+    if (box.width <= 0 || box.height <= 0) return { target, x, y };
+    if (x < box.left - VIEW_EDGE || x >= box.right + VIEW_EDGE || y < box.top - VIEW_EDGE || y >= box.bottom + VIEW_EDGE) return { target, x, y };
+    return {
+      target: held,
+      x: Math.min(Math.max(x, box.left), box.right - 1),
+      y: Math.min(Math.max(y, box.top), box.bottom - 1),
+    };
+  }
+
+  /**
    * Drag a tile: a copy of the tile follows the pointer and the block is made
    * where it is let go. The mouse drags once it moves; a finger or pen once it
    * moves sideways or is held, since up and down scrolls the toolbox.
@@ -608,7 +635,8 @@ export class MorphicToolboxCanvas {
           if (!ghost) return;
           const moved = `translate(${(last.x - down.clientX) / scale}px, ${(last.y - down.clientY) / scale}px)`;
           ghost.style.transform = size === 1 ? moved : `${moved} scale(${size})`;
-          const next = this.dropTargetAt(last.x, last.y);
+          const at = this.heldTargetAt(last.x, last.y, target);
+          const next = at.target;
           if (next !== target) {
             target?.element.classList.remove(DRAG_REFUSED_CLASS);
             target?.leave?.();
@@ -624,7 +652,7 @@ export class MorphicToolboxCanvas {
           const look = target?.preview?.();
           write(typeof look === "object" ? look : undefined);
           ghost.style.visibility = look === "block" || written ? "hidden" : "";
-          target?.over?.(last.x, last.y, blockType, written?.holder.textContent ?? undefined);
+          target?.over?.(at.x, at.y, blockType, written?.holder.textContent ?? undefined);
         });
       };
 
@@ -671,7 +699,8 @@ export class MorphicToolboxCanvas {
         cancelAnimationFrame(frame);
         // The target the tile is let go over still shows where the block goes,
         // and puts it there; it is left after that.
-        const under = drop && ghost ? this.dropTargetAt(x, y) : undefined;
+        const at = drop && ghost ? this.heldTargetAt(x, y, target) : undefined;
+        const under = at?.target;
         const into = under?.takes?.() === false ? undefined : under;
         const dragged = ghost !== undefined;
         // What follows the pointer goes whatever a view does when it is left.
@@ -695,7 +724,7 @@ export class MorphicToolboxCanvas {
           window.setTimeout(() => tile.removeEventListener("click", swallow, true), 0);
         }
         try {
-          into?.drop(blockType, x, y);
+          into?.drop(blockType, at!.x, at!.y);
         } finally {
           into?.leave?.();
         }

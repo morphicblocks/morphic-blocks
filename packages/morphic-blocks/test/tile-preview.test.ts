@@ -429,6 +429,25 @@ describe("a drag of a tile always ends", () => {
     expect(workspace.getAllBlocks(false)).toHaveLength(blocks);
   });
 
+  test("a view stays the tile's target a little past its edge, not on the divider between two views", async () => {
+    const { workspaceContainer, dragTo, shown, ghost } = await setUp();
+    // jsdom lays nothing out, so the test says where the view is.
+    workspaceContainer.getBoundingClientRect = () => ({ left: 0, top: 0, right: 800, bottom: 600, width: 800, height: 600, x: 0, y: 0, toJSON: () => ({}) });
+    await dragTo(600, 500);
+    expect(shown()).toHaveLength(1);
+
+    // Just past the edge, over a divider: still the view, the block at its edge.
+    await dragTo(806, 500, document.body);
+    expect(shown()).toHaveLength(1);
+    expect(shown()[0]!.getRelativeToSurfaceXY().x).toBe(799);
+    expect(ghost()!.style.visibility).toBe("hidden");
+
+    // Clearly away from it: the tile again.
+    await dragTo(840, 500, document.body);
+    expect(shown()).toHaveLength(0);
+    expect(ghost()!.style.visibility).toBe("");
+  });
+
   test("when the next one starts", async () => {
     const { toolboxContainer, dragTo } = await setUp();
     await dragTo(600, 500);
