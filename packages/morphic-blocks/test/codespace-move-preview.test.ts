@@ -112,15 +112,23 @@ async function setUp(program: string) {
 }
 
 describe("code moved by its grip", () => {
-  test("leaves its place in every codespace", async () => {
-    const { otherContainer, take, lines, away } = await setUp("say();\nloop {\n  ask();\n}");
+  test("leaves its place in its codespace; another one shows the program as it is until the drop", async () => {
+    const { engine, otherContainer, take, over, letGo, lines, away, written } = await setUp("say();\nloop {\n  ask();\n}");
 
     take("loop");
 
     expect(away()).toEqual(["loop {", "  ask();", "}"]);
     expect(lines()).toEqual(["say();"]);
-    expect(away(otherContainer)).toEqual(["LOOP", "  ASK", "END"]);
-    expect(lines(otherContainer)).toEqual(["SAY"]);
+    // As another workspace: it follows when the block is let go.
+    expect(away(otherContainer)).toEqual([]);
+    expect(lines(otherContainer)).toEqual(["SAY", "LOOP", "  ASK", "END"]);
+
+    over({ line: 1 });
+    letGo();
+    await settle();
+    await written();
+    expect(engine.generateText("words")).toBe("LOOP\n  ASK\nEND\nSAY");
+    expect(lines(otherContainer)).toEqual(["LOOP", "  ASK", "END", "SAY"]);
   });
 
   test("does not leave its place for a press that moves nowhere", async () => {
@@ -207,8 +215,8 @@ describe("code moved by its grip", () => {
     expect(otherContainer.classList.contains("morphic-drag-refused")).toBe(true);
     // The grip holds the pointer, so the cursor is the grip's.
     expect(grip.classList.contains("morphic-drag-refused")).toBe(true);
-    // The block has left its place there too: both show one program.
-    expect(away(otherContainer)).toEqual(["SAY"]);
+    // That view shows the program as it is.
+    expect(away(otherContainer)).toEqual([]);
 
     // Back over its own codespace, nothing is refused.
     over({ line: 2, lowerHalf: true });
@@ -283,7 +291,7 @@ describe("code moved by its grip", () => {
   });
 
   test("is back in its place after Escape, and nothing has moved", async () => {
-    const { engine, otherContainer, take, over, lines, away, preview, held } = await setUp("say();\nask();");
+    const { engine, take, over, lines, away, preview, held } = await setUp("say();\nask();");
     take("say");
     over({ line: 2, lowerHalf: true });
     expect(preview()).not.toBeNull();
@@ -293,7 +301,6 @@ describe("code moved by its grip", () => {
     expect(preview()).toBeNull();
     expect(held()).toBeNull();
     expect(away()).toEqual([]);
-    expect(away(otherContainer)).toEqual([]);
     expect(lines()).toEqual(["say();", "ask();"]);
     expect(engine.generateText("script")).toBe("say();\nask();");
   });

@@ -281,10 +281,6 @@ export class MorphicBlocks extends EventTarget {
   private codeEditor?: MorphicCodeEditor;
   /** Views added with `addView()`, beside the ones `mount()` sets up. */
   private readonly views = new Set<AddedView>();
-  /** Ends the move of code that is going on in the codespaces, if one is. */
-  private endCodeMove: (() => void) | undefined;
-  /** Takes away what each codespace shows for a drop. */
-  private readonly codeDropHiders = new Set<() => void>();
   /** Starts the move of a block whose grip was pressed, per codespace. */
   private readonly codeGrabbers = new WeakMap<MorphicCodeEditor, (blockId: string, press: PointerEvent, grip: HTMLElement) => void>();
   /** The mode of each added workspace, read when its blocks are built. */
@@ -1732,10 +1728,10 @@ export class MorphicBlocks extends EventTarget {
     // A block is moved by its grip, with the mouse, a finger, or a pen, or
     // from its text with the right mouse button (a left click on the text
     // edits it, so moving and editing never compete for the same press).
-    // Both are one drag of our own: the block's text follows the pointer,
-    // its place shows in this codespace, and it goes there when it is let
-    // go. The block stays in this codespace, as a block stays in its
-    // workspace; another view shows that it takes none.
+    // Both are one drag of our own: the block's text leaves its place here,
+    // its new place shows, and it goes there when it is let go. The block
+    // stays in this codespace, as a block stays in its workspace; another
+    // view shows that it takes none, and keeps the program as it is till then.
     let move: {
       sourceId: string;
       /** The pointer that moves the block; unknown for a press of the right mouse button. */
@@ -1764,6 +1760,20 @@ export class MorphicBlocks extends EventTarget {
     // gesture there — so accept both.
     const isSecondaryClick = (e: MouseEvent) =>
       e.button === 2 || (e.button === 0 && e.ctrlKey);
+
+    /**
+     * The block's text leaves its place in this codespace, as a block that
+     * is dragged leaves its place on a workspace. Another view shows the
+     * program as it is until the block is let go, as another workspace does.
+     */
+    const leavePlace = (blockId: string) => {
+      const block = workspace.getBlockById(blockId);
+      const at = editor.metadata.get(blockId);
+      if (!block || !at) return;
+      // A value in a slot is part of a line; any other block has lines of its own.
+      if (!block.outputConnection || !block.getParent()) editor.setDragSource({ lines: { from: at.startLine, to: at.endLine } });
+      else if (at.startChar !== undefined && at.endChar !== undefined) editor.setDragSource({ range: { from: at.startChar, to: at.endChar } });
+    };
 
     /** The block's text as this view writes it, to follow the pointer. */
     const showMoveText = () => {
@@ -1835,7 +1845,7 @@ export class MorphicBlocks extends EventTarget {
         move.dragging = true;
         // Before the block's text leaves its place.
         showMoveText();
-        this.beginCodeMove(move.sourceId);
+        leavePlace(move.sourceId);
       }
       followMove(e.clientX, e.clientY);
     };
@@ -1860,7 +1870,7 @@ export class MorphicBlocks extends EventTarget {
       }
       setActiveGripDragSourceId(undefined);
       if (!state.dragging) return;
-      this.endCodeMove?.();
+      editor.setDragSource(null);
       if (!drop) return;
       const hit = document.elementFromPoint(x, y);
       const aimed = shown ?? (hit && container.contains(hit) ? this.computeCodespaceDrop(editor, x, y) : null);
@@ -1968,7 +1978,6 @@ export class MorphicBlocks extends EventTarget {
       drop: (blockType, x, y) => dropAt(x, y, blockType),
     };
     this.tileDropTargets.add(tileTarget);
-    this.codeDropHiders.add(hideDrop);
 
     container.addEventListener("mousedown", onMouseDown, true);
     container.addEventListener("contextmenu", onContextMenu);
@@ -1977,7 +1986,6 @@ export class MorphicBlocks extends EventTarget {
 
     return () => {
       this.tileDropTargets.delete(tileTarget);
-      this.codeDropHiders.delete(hideDrop);
       endMove(false);
       this.codeGrabbers.delete(editor);
       container.removeEventListener("mousedown", onMouseDown, true);
@@ -1985,35 +1993,6 @@ export class MorphicBlocks extends EventTarget {
       container.removeEventListener("mousemove", onHoverMove);
       container.removeEventListener("mouseleave", onHoverLeave);
     };
-  }
-
-  /**
-   * Code starts to move in a codespace: in every codespace the block's text
-   * leaves its place, as a block that is dragged leaves its place on a
-   * workspace; where it would go shows only in the codespace it is moved in.
-   */
-  private beginCodeMove(blockId: string): void {
-    this.endCodeMove?.();
-    const block = this.workspace?.getBlockById(blockId);
-    if (!block) return;
-    // A value in a slot is part of a line; any other block has lines of its own.
-    const inLine = !!block.outputConnection && !!block.getParent();
-    const editors: MorphicCodeEditor[] = [];
-    for (const view of this.views) {
-      const at = view.editor?.metadata.get(blockId);
-      if (!view.editor || !at) continue;
-      if (!inLine) view.editor.setDragSource({ lines: { from: at.startLine, to: at.endLine } });
-      else if (at.startChar !== undefined && at.endChar !== undefined) view.editor.setDragSource({ range: { from: at.startChar, to: at.endChar } });
-      else continue;
-      editors.push(view.editor);
-    }
-    const end = () => {
-      if (this.endCodeMove !== end) return;
-      this.endCodeMove = undefined;
-      for (const editor of editors) editor.setDragSource(null);
-      for (const hide of this.codeDropHiders) hide();
-    };
-    this.endCodeMove = end;
   }
 
   /** What a held tile shows over a codespace: the block as the view writes it, in the view's font. */
